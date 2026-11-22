@@ -61,6 +61,8 @@ Spotify and other players, which only hand Windows a small copy), the title, a s
 controls gliding in with it. The cover leans toward your cursor like an Apple TV poster, a glow behind
 it pulses with the music, and the island fills with the cover's own colours. Click it again to go back.
 
+<p align="center"><img src="docs/media/cover-card.webp" alt="Clicking the cover opens the cover card: it tilts toward the cursor, glows with the music and takes on the album's colours" width="440"></p>
+
 Play a movie or an episode in mpv (VLC partly) and the island looks it up: the real poster, shown
 whole instead of cropped into a square, the actual title instead of the release file name, and the
 director (or, for an episode, its season, number and name) instead of the player's name.

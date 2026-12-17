@@ -427,8 +427,11 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   const listWheel = useRef(0);
   /* Picking a tab resizes the island, which can slide the dock out from under the cursor
    * (a shorter tab pulls it up). Without this the island closed the moment you picked a
-   * shorter tab. Keep it open until the cursor clearly moves on (or 5 s pass). */
-  const tabPickHold = useRef<{ x: number; y: number; timer: number } | null>(null);
+   * shorter tab. Keep it open until the cursor clearly moves on (or 5 s pass). For the
+   * first moment it stays open whatever the cursor does, so there's time to reach the
+   * island in its new size. */
+  const TAB_PICK_GRACE = 1200; // ms
+  const tabPickHold = useRef<{ x: number; y: number; timer: number; at: number } | null>(null);
   const lastPress = useRef({ x: 0, y: 0 });
   const releaseTabPickHold = useCallback(() => {
     const h = tabPickHold.current;
@@ -441,13 +444,13 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   const holdAfterTabPick = () => {
     if (tabPickHold.current) window.clearTimeout(tabPickHold.current.timer);
     bridge.setHold(true);
-    tabPickHold.current = { ...lastPress.current, timer: window.setTimeout(releaseTabPickHold, 5000) };
+    tabPickHold.current = { ...lastPress.current, timer: window.setTimeout(releaseTabPickHold, 5000), at: Date.now() };
   };
   useEffect(() => {
     const down = (e: PointerEvent) => (lastPress.current = { x: e.screenX, y: e.screenY });
     const move = (e: PointerEvent) => {
       const h = tabPickHold.current;
-      if (h && Math.hypot(e.screenX - h.x, e.screenY - h.y) > 48) releaseTabPickHold();
+      if (h && Date.now() - h.at > TAB_PICK_GRACE && Math.hypot(e.screenX - h.x, e.screenY - h.y) > 48) releaseTabPickHold();
     };
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("pointermove", move, true);

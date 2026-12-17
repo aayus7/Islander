@@ -358,3 +358,57 @@ pub fn watch_display_changes(win: &tauri::WebviewWindow) {
         PREV_PROC.store(prev, std::sync::atomic::Ordering::Relaxed);
     }
 }
+
+/* ---------------- Alt+F4 ---------------- */
+
+/// Alt+F4 reached the island (it had keyboard focus, e.g. after Search or Ask or its menu).
+/// The island isn't something you close that way: pass the Alt+F4 on to what you'd expect it
+/// to close instead. That's the window right under the island, or, on an empty desktop,
+/// Windows' own "Shut Down Windows" dialog.
+pub fn pass_alt_f4(win: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetShellWindow, GetWindow, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
+        SetForegroundWindow, GW_HWNDNEXT, SC_CLOSE, WM_CLOSE, WM_SYSCOMMAND, WS_EX_TOOLWINDOW,
+    };
+    let Ok(h) = win.hwnd() else { return };
+    let me = HWND(h.0 as _);
+    let pid = std::process::id();
+    unsafe {
+        // The next real app window below the island (skipping our own and tool windows).
+        let mut target: Option<HWND> = None;
+        let mut w = GetWindow(me, GW_HWNDNEXT).unwrap_or_default();
+        let mut guard = 0;
+        while !w.is_invalid() && guard < 500 {
+            guard += 1;
+            let mut owner = 0u32;
+            GetWindowThreadProcessId(w, Some(&mut owner));
+            let ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
+            if owner != pid && IsWindowVisible(w).as_bool() && ex & WS_EX_TOOLWINDOW.0 as isize == 0 && GetWindowTextLengthW(w) > 0 {
+                target = Some(w);
+                break;
+            }
+            w = GetWindow(w, GW_HWNDNEXT).unwrap_or_default();
+        }
+        let is_desktop = |w: HWND| {
+            let mut buf = [0u16; 32];
+            let n = GetClassNameW(w, &mut buf).max(0) as usize;
+            let class = String::from_utf16_lossy(&buf[..n]);
+            class == "Progman" || class == "WorkerW"
+        };
+        match target {
+            Some(t) if !is_desktop(t) => {
+                let _ = SetForegroundWindow(t);
+                let _ = PostMessageW(Some(t), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
+            }
+            _ => {
+                // Closing the desktop is how Windows opens its Shut Down dialog.
+                let shell = GetShellWindow();
+                if !shell.is_invalid() {
+                    let _ = SetForegroundWindow(shell);
+                    let _ = PostMessageW(Some(shell), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+    }
+}

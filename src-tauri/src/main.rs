@@ -508,6 +508,19 @@ fn main() {
             app.manage(state.clone());
 
             let win = app.get_webview_window("island").expect("island window missing");
+            // Alt+F4 while the island has focus would close Islander itself. It's passed on to
+            // the window underneath (or opens Windows' Shut Down dialog on the desktop) instead.
+            // Quitting from the tray doesn't go through here.
+            {
+                let w2 = win.clone();
+                win.on_window_event(move |e| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                        api.prevent_close();
+                        #[cfg(windows)]
+                        win::pass_alt_f4(&w2);
+                    }
+                });
+            }
             let s = state.store.get();
             settings::FPS.store(s.frame_rate, Ordering::Relaxed);
             // Keep the login entry pointing at this copy (it moves on reinstall/update).

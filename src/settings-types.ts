@@ -7,6 +7,8 @@ export interface AppSettings {
   animStyle: AnimStyle;
   animSpeed: number;
   sizeScale: number;
+  /** Fit the island to the screen it's on (bigger on large screens, smaller on small ones). */
+  autoScale: boolean;
   offsetX: number;
   offsetY: number;
   monitor: string; // "primary" | "follow" | "0" | "1" ...
@@ -90,6 +92,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   animStyle: "default",
   animSpeed: 1,
   sizeScale: 1,
+  autoScale: true,
   offsetX: 0,
   offsetY: 0,
   monitor: "primary",

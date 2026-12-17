@@ -442,6 +442,11 @@ function Appearance() {
           <Slider min={0.7} max={1.6} step={0.05} value={s.sizeScale} onChange={(v) => update({ sizeScale: v })} />
         </Row>
       </Group>
+      <Group footer="Keeps the island the same share of the screen on every display: a little bigger on large or high-resolution screens, a little smaller on small ones. Size above still applies on top.">
+        <Row label="Fit to screen">
+          <Switch on={s.autoScale} onChange={(v) => update({ autoScale: v })} />
+        </Row>
+      </Group>
       <Group footer="Inter comes with Islander. System uses SF Pro if you've installed it, otherwise Segoe UI.">
         <Row label="Font">
           <Segmented<"inter" | "system">

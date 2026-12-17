@@ -15,6 +15,9 @@ pub struct Settings {
     pub anim_speed: f64,
     /// 0.7 – 1.6
     pub size_scale: f64,
+    /// Fit the island to the screen it's on: a little bigger on large screens, a little
+    /// smaller on small ones (on top of Windows' own display scaling and `size_scale`).
+    pub auto_scale: bool,
     /// Logical px from the default top-centre position.
     pub offset_x: f64,
     pub offset_y: f64,
@@ -113,6 +116,7 @@ impl Default for Settings {
             anim_style: "default".into(),
             anim_speed: 1.0,
             size_scale: 1.0,
+            auto_scale: true,
             offset_x: 0.0,
             offset_y: 0.0,
             monitor: "primary".into(),

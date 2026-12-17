@@ -17,7 +17,7 @@ import { ClipboardPanel, useClips } from "./modules/Clipboard";
 import { StatsPanel } from "./modules/Stats";
 import { ControlsPanel } from "./modules/Controls";
 import { Banner, useBanners, BANNER_H, pushBanner, pushBannerNow, dismissBanner, isUrgent, setBannerShowing } from "./modules/Banners";
-import { on, send } from "../lib/native";
+import { call, on, send } from "../lib/native";
 import { Hud, useHud, quietHud, HUD_SIZE, MUTE_SIZE, Speaker } from "./modules/Hud";
 import { DeviceActivity, PowerActivity, useActivity, DEVICE_SIZE, POWER_SIZE } from "./modules/Devices";
 import { PrivacyDots } from "./modules/Privacy";
@@ -184,9 +184,27 @@ interface Props {
   onSelect(id: string): void;
 }
 
+/** The scale the island is drawn at: the Size setting × fitting to the current screen.
+ *  The app works it out per display and says when it changes (moving to another screen). */
+function useIslandScale(fallback: number): number {
+  const [k, setK] = useState<number | null>(null);
+  useEffect(() => {
+    let live = true;
+    call<number>("island_scale_now", undefined, fallback).then((v) => live && typeof v === "number" && setK(v)).catch(() => {});
+    const off = on<number>("island://scale", (v) => setK(v));
+    return () => {
+      live = false;
+      off();
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return bridge.isNative ? (k ?? fallback) : fallback;
+}
+
 export function Island({ session, sessions, onCommand, onSelect }: Props) {
   const { springs, settings, update } = useSettings();
-  const { pinned, expandOnHover, sizeScale } = settings;
+  const { pinned, expandOnHover } = settings;
+  // Size setting × fit-to-screen for the display the island is on (worked out by the app).
+  const sizeScale = useIslandScale(settings.sizeScale);
   // Your order (rearranged by dragging icons in the tab dock).
   const SAVED: Tab[] = settings.modules?.length ? settings.modules.filter((id) => ALL_MODULES.some((m) => m.id === id)) : ["ai", "media"];
   // While something downloads (or just finished), a Downloads page comes first.

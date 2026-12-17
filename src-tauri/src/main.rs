@@ -454,6 +454,7 @@ fn main() {
             system::sys_theme_toggle,
             system::sys_lock,
             system::sys_sleep,
+            island_scale_now,
             system::sys_screenshot,
             system::launch,
             system::file_icon,
@@ -623,6 +624,7 @@ fn apply_settings(app: &AppHandle, state: &St, old: &Settings, new: &Settings) {
     }
     if let Some(win) = app.get_webview_window("island") {
         let moved = old.size_scale != new.size_scale
+            || old.auto_scale != new.auto_scale
             || old.offset_x != new.offset_x
             || old.offset_y != new.offset_y
             || old.monitor != new.monitor;
@@ -815,10 +817,16 @@ fn spawn_display_watcher(app: AppHandle) {
 /// Size the window for the current scale and put it at the top-centre of the chosen monitor.
 fn place_island(win: &WebviewWindow, state: &St, s: &Settings, follow: Option<Monitor>) -> tauri::Result<()> {
     let Some(mon) = pick_monitor(win, s, follow) else { return Ok(()) };
-    let scale = mon.scale_factor();
-    let (w, h) = (WIN_W * s.size_scale, WIN_H * s.size_scale);
+    let fit = screen_factor(&mon, s);
+    let old = f64::from_bits(SCREEN_FACTOR.swap(fit.to_bits(), Ordering::Relaxed));
+    let k = island_scale(&mon, s);
+    let (w, h) = (WIN_W * k, WIN_H * k);
     win.set_size(LogicalSize::new(w, h))?;
-    let _ = scale;
+    // The page draws everything at this scale (and reports the island's area in it).
+    let _ = win.emit("island://scale", k);
+    if (old - fit).abs() > 0.001 {
+        log_line(format!("fit to screen: {:.2} on {:?}", fit, mon.name()));
+    }
     let pos = dock_position(&mon, s);
     win.set_position(pos)?;
     log_line(format!(
@@ -834,8 +842,9 @@ fn place_island(win: &WebviewWindow, state: &St, s: &Settings, follow: Option<Mo
 /// The top edge uses the whole display; the others stay clear of the taskbar.
 fn dock_position(mon: &Monitor, s: &Settings) -> PhysicalPosition<i32> {
     let scale = mon.scale_factor();
-    let w = (WIN_W * s.size_scale * scale).round() as i32;
-    let h = (WIN_H * s.size_scale * scale).round() as i32;
+    let k = island_scale(mon, s);
+    let w = (WIN_W * k * scale).round() as i32;
+    let h = (WIN_H * k * scale).round() as i32;
     let (mx, my) = (mon.position().x, mon.position().y);
     let mw = mon.size().width as i32;
     let wa = mon.work_area();
@@ -863,6 +872,43 @@ fn dock_position(mon: &Monitor, s: &Settings) -> PhysicalPosition<i32> {
 // the nearest one — top, bottom, left or right, at the start, middle or end.
 
 static MOVING: AtomicBool = AtomicBool::new(false);
+
+/* ------------------------------------------------------------ fitting to the screen */
+
+/// The island is designed on a 1440-pixel-tall screen (logical px, after Windows' display
+/// scaling). On other screens it's scaled by the square root of the height ratio: it keeps
+/// roughly the same share of a big screen without getting tiny or unreadable on a small one.
+const DESIGN_H: f64 = 1440.0;
+/// The current screen's factor (f64 bits), for code that has no monitor at hand.
+static SCREEN_FACTOR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x3FF0_0000_0000_0000); // 1.0
+
+fn screen_factor(mon: &Monitor, s: &Settings) -> f64 {
+    if !s.auto_scale {
+        return 1.0;
+    }
+    let h = mon.size().height as f64 / mon.scale_factor().max(0.5);
+    if h <= 0.0 {
+        return 1.0;
+    }
+    // Rounded to 5 %, so tiny differences between screens don't resize anything.
+    ((h / DESIGN_H).sqrt().clamp(0.85, 1.3) * 20.0).round() / 20.0
+}
+
+/// Size setting × fit-to-screen for this monitor: what the island window is drawn at.
+fn island_scale(mon: &Monitor, s: &Settings) -> f64 {
+    s.size_scale * screen_factor(mon, s)
+}
+
+/// The same, for the screen the island is on now.
+fn current_island_scale(s: &Settings) -> f64 {
+    s.size_scale * f64::from_bits(SCREEN_FACTOR.load(Ordering::Relaxed))
+}
+
+/// The page asks once at start-up (later changes arrive as "island://scale").
+#[tauri::command]
+fn island_scale_now(state: tauri::State<'_, St>) -> f64 {
+    current_island_scale(&state.store.get())
+}
 /// Where the island's centre is inside its window (logical px), so it stays under the cursor.
 static ANCHOR: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((WIN_W / 2.0, 26.0));
 
@@ -1008,7 +1054,7 @@ fn run_move(app: &AppHandle, click: bool) {
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
     let Some(win) = app.get_webview_window("island") else { return };
     let state = app.state::<St>();
-    let ss = state.store.get().size_scale;
+    let ss = current_island_scale(&state.store.get());
     let pressed = |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { (GetAsyncKeyState(vk.0 as i32) as u16) & 0x8000 != 0 };
     // The drop-zone layer is made in the background the first time, so the island
     // starts following the mouse at once.
@@ -1156,6 +1202,13 @@ fn run_move(app: &AppHandle, click: bool) {
         Some(old) => apply_settings(app, &state, &old, &new),
         None => {
             let _ = place_island(&win, &state, &new, None);
+        }
+    }
+    // Dropped on a screen of another size: refit the island to it.
+    if let Some(mon) = win.current_monitor().ok().flatten() {
+        let s = state.store.get();
+        if (screen_factor(&mon, &s) - f64::from_bits(SCREEN_FACTOR.load(Ordering::Relaxed))).abs() > 0.001 {
+            let _ = place_island(&win, &state, &s, Some(mon));
         }
     }
 }

@@ -105,12 +105,23 @@ mod imp {
 
     /// Presses Win+PrintScreen: Windows takes a full-screen shot (the screen dims
     /// briefly) and saves it to Pictures\Screenshots — no Snipping Tool needed.
+    /// Pictures\Screenshots (where Win+PrintScreen saves).
+    pub fn screenshots_dir() -> Option<std::path::PathBuf> {
+        use windows::Win32::UI::Shell::{FOLDERID_Screenshots, SHGetKnownFolderPath, KNOWN_FOLDER_FLAG};
+        unsafe {
+            let p = SHGetKnownFolderPath(&FOLDERID_Screenshots, KNOWN_FOLDER_FLAG(0), None).ok()?;
+            let s = p.to_string().unwrap_or_default();
+            windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _));
+            (!s.is_empty()).then(|| std::path::PathBuf::from(s))
+        }
+    }
+
     pub fn screenshot() {
         use windows::Win32::UI::Input::KeyboardAndMouse::{
             SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN, VK_SNAPSHOT,
         };
         // Let the click finish (and the island settle) so it isn't in the shot mid-press.
-        std::thread::spawn(|| {
+        {
             std::thread::sleep(std::time::Duration::from_millis(250));
             let key = |vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
                 r#type: INPUT_KEYBOARD,
@@ -122,7 +133,7 @@ mod imp {
             unsafe {
                 SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
             }
-        });
+        }
     }
 
     pub fn icon(path: &str) -> Option<String> {
@@ -156,6 +167,9 @@ mod imp {
     pub fn lock() {}
     pub fn sleep() {}
     pub fn screenshot() {}
+    pub fn screenshots_dir() -> Option<std::path::PathBuf> {
+        None
+    }
     pub fn icon(_p: &str) -> Option<String> {
         None
     }
@@ -188,9 +202,48 @@ pub fn sys_lock() {
 pub fn sys_sleep() {
     sleep();
 }
+#[derive(serde::Serialize)]
+pub struct Shot {
+    path: String,
+    thumb: Option<String>,
+}
+
+/// Takes a full-screen shot (Win+PrintScreen) and waits for Windows to save it, so the
+/// island can say "Screenshot taken" with a preview. None if no new file showed up.
 #[tauri::command]
-pub fn sys_screenshot() {
-    screenshot();
+pub async fn sys_screenshot() -> Option<Shot> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let dir = screenshots_dir();
+        let started = std::time::SystemTime::now();
+        screenshot();
+        let dir = dir?;
+        // Windows saves it within a second or so.
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let newest = std::fs::read_dir(&dir)
+                .ok()?
+                .flatten()
+                .filter_map(|e| {
+                    let m = e.metadata().ok()?;
+                    let t = m.modified().ok()?;
+                    (m.is_file() && t >= started && m.len() > 0).then(|| (t, e.path()))
+                })
+                .max_by_key(|(t, _)| *t);
+            if let Some((_, p)) = newest {
+                std::thread::sleep(std::time::Duration::from_millis(150)); // let the write finish
+                let path = p.to_string_lossy().to_string();
+                #[cfg(windows)]
+                let thumb = crate::media::shell_thumb(&path, 160, true);
+                #[cfg(not(windows))]
+                let thumb = None;
+                return Some(Shot { path, thumb });
+            }
+        }
+        None
+    })
+    .await
+    .ok()
+    .flatten()
 }
 #[tauri::command]
 pub async fn launch(target: String) -> Result<(), String> {

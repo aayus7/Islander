@@ -21,6 +21,7 @@ import { BatteryGlyph, type BtDevice, DeviceIcon, modelOf, subtitleOf } from "./
 import { keyboardProps } from "./Notes";
 import { FileBadge } from "./Shelf";
 import { Glyph } from "./ui";
+import { pushBanner } from "./Banners";
 import { AppearanceIcon, BtIcon, GridIcon, LockIcon, MoonIcon, PlaneIcon, ScreenshotIcon, SleepIcon, WifiIcon } from "./ccIcons";
 
 interface Pin {
@@ -128,6 +129,26 @@ const btStore = liveStore<BtState>("bt://state", () => call<BtState>("bt_state",
 const airplaneStore = liveStore<boolean>("airplane://state", () => call<boolean>("airplane_state", undefined, false));
 
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+
+/** Full-screen shot, then a "Screenshot taken" banner with a preview (click: show the file). */
+function takeScreenshot() {
+  call<{ path: string; thumb: string | null } | null>("sys_screenshot", undefined, null)
+    .then((shot) => {
+      pushBanner({
+        id: `shot-${Date.now()}`,
+        app: "Screenshot",
+        title: shot ? "Screenshot taken" : "Couldn't save the screenshot",
+        body: shot ? "Saved to Pictures › Screenshots · Click to show" : "Windows didn't save a new picture. Try Win+PrintScreen.",
+        icon: null,
+        glyph: "screenshot",
+        tint: "#3a3a3c",
+        attachment: shot?.thumb ?? null,
+        reveal: shot?.path,
+        ttl: 5000,
+      });
+    })
+    .catch(() => {});
+}
 
 export function ControlsPanel({ width, height, onExtraHeight, initialPage = "main" }: { width: number; height: number; onExtraHeight?(px: number): void; initialPage?: Page }) {
   const [page, setPage] = useState<Page>(initialPage);
@@ -272,7 +293,7 @@ function Main({ wifi, bt, onWifi, onBt, open }: { wifi: WifiState | null; bt: Bt
           }}
           icon={(p) => <AppearanceIcon play={p} dark={sys.dark} />}
         />
-        <Round label="Screenshot" onClick={() => send("sys_screenshot")} icon={(p) => <ScreenshotIcon play={p} />} />
+        <Round label="Screenshot" onClick={takeScreenshot} icon={(p) => <ScreenshotIcon play={p} />} />
         <RecordRound />
         <Round label="Lock" onClick={() => send("sys_lock")} icon={(p) => <LockIcon play={p} />} />
         <Round label="Sleep" onClick={() => send("sys_sleep")} icon={(p) => <SleepIcon play={p} />} />

@@ -1,5 +1,6 @@
 // Banners: Windows notifications, timer alerts and device alerts drop into the island
 // like an iOS alert. Swipe sideways to dismiss, click to jump to the source.
+import { ScreenshotIcon } from "./ccIcons";
 import { motion, useMotionValue, useTransform } from "motion/react";
 import { RecordGlyph } from "./ScreenRec";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -23,7 +24,7 @@ export interface BannerData {
   /** A photo/preview attached to the notification (thumbnail on the right). */
   attachment?: string | null;
   /** Glyph + tint for built-in banners (no app icon). */
-  glyph?: "timer" | "focus" | "battery" | "download" | "update" | "record" | "hidden";
+  glyph?: "timer" | "focus" | "battery" | "download" | "update" | "record" | "hidden" | "screenshot";
   tint?: string;
   /** Source to activate on click (AppUserModelId) or an island tab to open. */
   aumid?: string;
@@ -250,6 +251,10 @@ export function Banner({ banner, width }: { banner: BannerData; width: number })
         ) : banner.glyph === "hidden" ? (
           <span style={{ color: "#fff", display: "flex" }}>
             <HiddenGlyph />
+          </span>
+        ) : banner.glyph === "screenshot" ? (
+          <span style={{ color: "#fff", display: "flex" }}>
+            <ScreenshotIcon play={1} />
           </span>
         ) : banner.glyph === "download" ? (
           <span style={{ color: "#fff", display: "flex" }}>

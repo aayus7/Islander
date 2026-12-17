@@ -15,7 +15,13 @@ const cache = new Map<string, string | null>();
 const LIMIT = 30;
 
 function store(key: string, url: string | null) {
-  cache.set(key, url && url.startsWith("data:") ? toBlobUrl(url) ?? url : url);
+  const u = url && url.startsWith("data:") ? toBlobUrl(url) ?? url : url;
+  cache.set(key, u);
+  if (u) {
+    const im = new Image();
+    im.src = u;
+    im.decode().catch(() => {});
+  }
   while (cache.size > LIMIT) {
     const [k, v] = cache.entries().next().value!;
     cache.delete(k);

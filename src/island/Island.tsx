@@ -334,37 +334,66 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
    * first hover made the first open stutter. Right after launch we mount every panel once in an
    * invisible layer (one per frame or two), run the same blur/scale entrance on it, then drop it,
    * so the real first hover is as smooth as the hundredth. A real hover cancels it immediately. */
-  const [warmTab, setWarmTab] = useState<WarmTab | "dock" | null>(null);
+  const [warmTab, setWarmTab] = useState<WarmTab | "dock" | "cover" | null>(null);
   const warmDone = useRef(false);
   const warmDockTop = useMotionValue(0);
+  // Music warmed with real artwork yet? (At launch nothing may be playing; then it's warmed
+  // again the first time something plays, while the island is still closed.)
+  const warmedArt = useRef(false);
+  const [warmIdle, setWarmIdle] = useState(false); // the launch warm-up is over
+
+  const frames = (n: number) =>
+    new Promise<void>((res) => {
+      const t = window.setTimeout(res, 60 * n); // rAF can be throttled while the window is untouched
+      const step = (k: number) => (k <= 0 ? (clearTimeout(t), res()) : requestAnimationFrame(() => step(k - 1)));
+      step(n);
+    });
   useEffect(() => {
-    if (expanded && !warmDone.current) {
-      warmDone.current = true;
-      setWarmTab(null);
-    }
+    if (!expanded) return;
+    setWarmTab(null);
+    warmDone.current = true;
+    setWarmIdle(true);
   }, [expanded]);
+  const hasArt = !!session?.artwork;
+  useEffect(() => {
+    if (!hasArt || !warmIdle || warmedArt.current) return;
+    let dead = false;
+    warmedArt.current = true;
+    (async () => {
+      await frames(20);
+      for (const t of ["media", "cover"] as const) {
+        if (dead) return;
+        setWarmTab(t);
+        await frames(t === "cover" ? 70 : 4);
+      }
+      if (!dead) setWarmTab(null);
+    })();
+    return () => {
+      dead = true;
+      setWarmTab(null);
+    };
+  }, [hasArt, warmIdle]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let dead = false;
-    const frames = (n: number) =>
-      new Promise<void>((res) => {
-        const t = window.setTimeout(res, 60 * n); // rAF can be throttled while the window is untouched
-        const step = (k: number) => (k <= 0 ? (clearTimeout(t), res()) : requestAnimationFrame(() => step(k - 1)));
-        step(n);
-      });
     (async () => {
       await Promise.race([document.fonts?.ready, frames(30)]);
       await frames(20); // let launch work settle first
       // JIT the squircle maths the expand animation runs every frame.
       for (let i = 0; i < 160; i++) islandPath(120 + i * 1.6, 37 + i, 18 + i * 0.16);
       // (AI is skipped: its panel grabs keyboard focus when it mounts.)
-      const order: (WarmTab | "dock")[] = ["media", ...TABS.filter((t): t is WarmTab => t !== "media" && t !== "ai"), "dock"];
+      const order: (WarmTab | "dock" | "cover")[] = ["media", ...TABS.filter((t): t is WarmTab => t !== "media" && t !== "ai"), "dock"];
+      if (session?.artwork) order.splice(1, 0, "cover");
       for (const t of order) {
         if (dead || warmDone.current) return;
         setWarmTab(t);
-        await frames(3);
+        await frames(t === "cover" ? 70 : 3);
       }
+      if (session?.artwork) warmedArt.current = true;
       warmDone.current = true;
-      if (!dead) setWarmTab(null);
+      if (!dead) {
+        setWarmTab(null);
+        setWarmIdle(true);
+      }
     })();
     return () => {
       dead = true;
@@ -1274,13 +1303,23 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
             <motion.div
               key={warmTab}
               className="warm-panel"
-              style={{ width: SIZES[warmTab].w, height: SIZES[warmTab].h, background: fill, borderRadius: SIZES[warmTab].r }}
+              style={{ width: SIZES[warmTab === "cover" ? "media" : warmTab].w, height: SIZES[warmTab === "cover" ? "media" : warmTab].h, background: fill, borderRadius: SIZES[warmTab === "cover" ? "media" : warmTab].r }}
               initial={{ opacity: 0, scale: 0.92, filter: "blur(10px)" }}
               animate={{ opacity: 1, scale: 1, filter: "blur(0px)" }}
               transition={{ duration: 0.12 }}
             >
-              {warmTab === "media" && (
-                <MediaExpanded session={session} sessions={sessions} width={SIZES.media.w} height={SIZES.media.h} onCommand={() => {}} onSelect={() => {}} onExtraHeight={() => {}} />
+              {(warmTab === "media" || warmTab === "cover") && (
+                <MediaExpanded
+                  key={warmTab}
+                  session={session}
+                  sessions={sessions}
+                  width={SIZES.media.w}
+                  height={SIZES.media.h}
+                  onCommand={() => {}}
+                  onSelect={() => {}}
+                  onExtraHeight={() => {}}
+                  warm={warmTab === "cover"}
+                />
               )}
               {warmTab === "downloads" && <DownloadsPanel items={dlItems} width={SIZES.downloads.w} height={SIZES.downloads.h} />}
               {warmTab === "today" && <TodayPanel width={SIZES.today.w} height={SIZES.today.h} />}

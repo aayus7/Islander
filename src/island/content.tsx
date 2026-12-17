@@ -53,7 +53,7 @@ export function MediaMinimal({ session }: { session: MediaSession }) {
 /* ---------- Expanded media ---------- */
 
 export function MediaExpanded({
-  session, sessions, width, height, onCommand, onSelect, onExtraHeight, onWidth,
+  session, sessions, width, height, onCommand, onSelect, onExtraHeight, onWidth, warm,
 }: {
   session: MediaSession | null;
   sessions: MediaSession[];
@@ -65,6 +65,8 @@ export function MediaExpanded({
   onExtraHeight?(h: number): void;
   /** A width other than the normal player's (the cover card around a narrow poster); null = normal. */
   onWidth?(w: number | null): void;
+  /** Warm-up (invisible): open the cover card and go back once, so the real first time is smooth. */
+  warm?: boolean;
 }) {
   const [routesOpen, setRoutesOpen] = useState(false);
   const { devices, setDevices } = useOutputs(routesOpen);
@@ -166,10 +168,23 @@ export function MediaExpanded({
     setBig(false);
     setReturning(true);
     // The island gets shorter under the cursor: stay open a moment instead of snapping shut.
-    bridge.setHold(true);
-    window.setTimeout(() => bridge.setHold(false), 700);
+    if (!warm) {
+      bridge.setHold(true);
+      window.setTimeout(() => bridge.setHold(false), 700);
+    }
     window.setTimeout(() => setReturning(false), 650);
   };
+  // Warm-up: the card's first opening builds its layers (living background, glow, tilt),
+  // blurs the art and decodes the big cover. Rehearse it once where nobody can see it.
+  useEffect(() => {
+    if (!warm || !session) return;
+    const a = window.setTimeout(open, 120);
+    const b = window.setTimeout(back, 900);
+    return () => {
+      clearTimeout(a);
+      clearTimeout(b);
+    };
+  }, [warm, !!session]); // eslint-disable-line react-hooks/exhaustive-deps
   const hi = useHiRes(session);
   const hiSize = useArtSize(hi.url);
   // A video's thumbnail at its real wide shape (the player shows a square crop of it).

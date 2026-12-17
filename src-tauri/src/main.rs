@@ -531,6 +531,15 @@ fn main() {
             }
             // Everything except the island itself is click-through.
             win.set_ignore_cursor_events(true)?;
+            // Dev runs (run-island.bat) skip Setup: it's for people installing the app.
+            // To see it in a dev run: set ISLANDER_SETUP=1, or Settings > About > "Run Setup again".
+            #[cfg(debug_assertions)]
+            let s = if !s.setup_done && std::env::var_os("ISLANDER_SETUP").is_none() {
+                ui_log("dev build: skipping Setup (set ISLANDER_SETUP=1 to see it)".to_string());
+                state.store.update(json!({ "setupDone": true })).1
+            } else {
+                s
+            };
             // First run (and the first start after the update that added it): Setup comes
             // first, and the island switches on only once it's finished.
             if s.setup_done {

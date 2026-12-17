@@ -354,7 +354,7 @@ pub fn watch_display_changes(win: &tauri::WebviewWindow) {
         return;
     }
     unsafe {
-        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, island_proc as usize as isize);
+        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, island_proc as *const () as usize as isize);
         PREV_PROC.store(prev, std::sync::atomic::Ordering::Relaxed);
     }
 }

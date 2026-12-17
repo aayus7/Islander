@@ -625,11 +625,27 @@ mod imp {
     }
 
     static PUBLISH: Mutex<()> = Mutex::new(());
+    /// A change came in while a look was already running: look again right after it.
+    /// (Skipping it lost connections: the headset's popup never showed.)
+    static AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     pub fn publish_bt() {
         com();
         // One at a time, and never queue behind a publish that's stuck waiting on Windows.
-        let Ok(_one_at_a_time) = PUBLISH.try_lock() else { return };
+        let Ok(_one_at_a_time) = PUBLISH.try_lock() else {
+            AGAIN.store(true, std::sync::atomic::Ordering::Relaxed);
+            return;
+        };
+        loop {
+            AGAIN.store(false, std::sync::atomic::Ordering::Relaxed);
+            publish_once();
+            if !AGAIN.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+        }
+    }
+
+    fn publish_once() {
         let st = compute_bt();
         let now: Vec<String> = st.devices.iter().filter(|d| d.connected).map(|d| d.name.clone()).collect();
         let newly: Vec<BtDevice> = {
@@ -651,6 +667,7 @@ mod imp {
             emit("bt://state", &st);
         }
         for d in newly {
+            crate::log_line(format!("bluetooth: {} connected (audio {}, battery {:?})", d.name, d.audio, d.battery));
             // Open the popup with the charge already in it: a headset reports its battery a
             // moment after it connects, so poll that one device quickly (each read is a few
             // ms) and hold the popup for at most ~1.5 s. Devices that have never reported a

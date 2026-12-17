@@ -61,6 +61,8 @@ mod imp {
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or("no output device")?;
         let device_id = device.id().ok();
+        let device_name = format!("{:?}", device_id);
+        crate::log_line(format!("waveform: listening to {device_name}"));
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let channels = supported.channels() as usize;
         let rate = supported.sample_rate() as f32;
@@ -121,6 +123,8 @@ mod imp {
         // Noise gate: below it the bars rest flat (fade tails, hiss, near-silence).
         let mut gate_open = false;
         let mut last_frame = Instant::now();
+        // When the capture last got sound, to catch it going deaf (see below).
+        let mut last_packet = Instant::now();
 
         loop {
             // At most 120 updates a second: the island eases between them at the screen's own
@@ -145,10 +149,18 @@ mod imp {
                 continue;
             }
             // Rebuild if the default output changes (e.g. you switch to headphones).
-            if last_device_check.elapsed() > Duration::from_secs(2) {
+            if last_device_check.elapsed() > Duration::from_secs(1) {
                 last_device_check = Instant::now();
                 let now_id = host.default_output_device().and_then(|d| d.id().ok());
                 if now_id != device_id {
+                    crate::log_line(format!("waveform: output changed to {:?}, switching", now_id));
+                    return Ok(());
+                }
+                // Apps are playing sound but this capture has heard nothing for a while: it's
+                // listening to the wrong device (headphones connecting can swap the output under
+                // it without Windows saying so). Start over on whatever plays now.
+                if last_packet.elapsed() > Duration::from_millis(2500) && crate::audio::meters::anything_audible() {
+                    crate::log_line(format!("waveform: {device_name} went quiet while apps play sound, restarting"));
                     return Ok(());
                 }
             }
@@ -161,6 +173,9 @@ mod imp {
                 let mut g = buf.lock().unwrap();
                 let fresh = g.fresh;
                 g.fresh = 0;
+                if fresh > 0 {
+                    last_packet = Instant::now();
+                }
                 if fresh > 0 && g.samples.len() >= FFT {
                     let start = g.samples.len() - FFT;
                     for (i, s) in g.samples[start..].iter().enumerate() {
@@ -258,6 +273,12 @@ pub mod meters {
     pub fn audible(exe: &str) -> bool {
         let g = HEARD.lock().unwrap();
         g.as_ref().and_then(|m| m.get(exe)).map_or(false, |t| t.elapsed() < HOLD)
+    }
+
+    /// Is any app making sound on the default output right now?
+    pub fn anything_audible() -> bool {
+        let g = HEARD.lock().unwrap();
+        g.as_ref().map_or(false, |m| m.values().any(|t| t.elapsed() < Duration::from_millis(600)))
     }
 
     /// How long (ms) since the app last made sound. None = we've never heard it (no
@@ -401,5 +422,8 @@ pub mod meters {
     pub fn spawn(_on_change: fn()) {}
     pub fn silent_ms(_exe: &str) -> Option<f64> {
         None
+    }
+    pub fn anything_audible() -> bool {
+        false
     }
 }

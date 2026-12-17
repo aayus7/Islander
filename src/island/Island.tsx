@@ -99,7 +99,7 @@ const AI_W = 440;
 type Tab = ModuleId | "downloads";
 type WarmTab = Exclude<Tab, "ai">;
 // Panels with canvases or many layers: kept mounted a few frames longer while warming up.
-const HEAVY = new Set<string>(["media", "weather", "controls", "today", "dock"]);
+const HEAVY = new Set<string>(["media", "weather", "controls", "today", "dock", "ai"]);
 
 interface Size { w: number; h: number; r: number }
 
@@ -337,7 +337,9 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
    * first hover made the first open stutter. Right after launch we mount every panel once in an
    * invisible layer (one per frame or two), run the same blur/scale entrance on it, then drop it,
    * so the real first hover is as smooth as the hundredth. A real hover cancels it immediately. */
-  const [warmTab, setWarmTab] = useState<WarmTab | "dock" | "cover" | null>(null);
+  const [warmTab, setWarmTab] = useState<WarmTab | "dock" | "cover" | "ai" | null>(null);
+  const warmAiH = useMotionValue(AI_BAR_H);
+  const warmAiR = useMotionValue(AI_BAR_H / 2);
   const warmDone = useRef(false);
   const warmDockTop = useMotionValue(0);
   // Music warmed with real artwork yet? (At launch nothing may be playing; then it's warmed
@@ -386,8 +388,9 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       await frames(20); // let launch work settle first
       // JIT the squircle maths the expand animation runs every frame.
       for (let i = 0; i < 160; i++) islandPath(120 + i * 1.6, 37 + i, 18 + i * 0.16);
-      // (AI is skipped: its panel grabs keyboard focus when it mounts.)
-      const order: (WarmTab | "dock" | "cover")[] = ["media", ...TABS.filter((t): t is WarmTab => t !== "media" && t !== "ai"), "dock"];
+      // Search or Ask is warmed inactive (it only takes the keyboard once it's really open),
+      // with its glass canvas, so hovering onto it the first time doesn't hitch.
+      const order: (WarmTab | "dock" | "cover" | "ai")[] = ["media", ...TABS.filter((t): t is WarmTab => t !== "media" && t !== "ai"), "ai", "dock"];
       if (session?.artwork) order.splice(1, 0, "cover");
       for (const t of order) {
         if (dead || warmDone.current) return;
@@ -1307,6 +1310,13 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         <div className="warm-layer" aria-hidden>
           {warmTab === "dock" ? (
             <TabDock tabs={TABS} active={tab} top={warmDockTop} fill={fill} onSelect={() => {}} onReorder={() => {}} />
+          ) : warmTab === "ai" ? (
+            <div className="warm-panel" style={{ width: AI_W, height: AI_BAR_H, borderRadius: AI_BAR_H / 2 }}>
+              {settings.aiGlass && (
+                <LiquidGlass width={AI_W} height={warmAiH} radius={warmAiR} clearFrom={AI_BAR_H} tintTop={0.62} tintBottom={0.5} maxHeight={FRAME_H} />
+              )}
+              <AiPanel width={AI_W} active={false} onActivate={() => {}} onShape={() => {}} onClose={() => {}} />
+            </div>
           ) : (
             <motion.div
               key={warmTab}

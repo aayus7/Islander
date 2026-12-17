@@ -156,8 +156,10 @@ mod imp {
                     }
                 }
                 // Glass follows the frame-rate setting (screen capture is costly, so at most 60 fps).
+                // Auto = 30, like 0.9.5's default: every frame is captured, encoded and decoded,
+                // and 60 a second made the island itself stutter while the glass was up.
                 let fps = match crate::settings::FPS.load(Ordering::Relaxed) as u64 {
-                    0 => 60, // Auto
+                    0 => 30,
                     f => (f / 2).clamp(FPS, 60),
                 };
                 let budget = Duration::from_millis(1000 / fps);

@@ -8,6 +8,7 @@ import type { MediaSession } from "../bridge";
 import { call } from "./native";
 import { isVideoPlayer } from "./posters";
 import { toBlobUrl } from "./artref";
+import { prepareBlurred, whenIdle } from "./blur";
 
 // key → blob: URL of the large cover (null = none). Oldest first; capped so a long listening
 // session doesn't keep every cover in memory (the backend's disk cache still has them all).
@@ -18,9 +19,13 @@ function store(key: string, url: string | null) {
   const u = url && url.startsWith("data:") ? toBlobUrl(url) ?? url : url;
   cache.set(key, u);
   if (u) {
-    const im = new Image();
-    im.src = u;
-    im.decode().catch(() => {});
+    // Ready before it's needed: decoded, and its blurred copies for the card made, in idle time.
+    whenIdle(() => {
+      const im = new Image();
+      im.src = u;
+      im.decode().catch(() => {});
+    });
+    prepareBlurred(u);
   }
   while (cache.size > LIMIT) {
     const [k, v] = cache.entries().next().value!;
@@ -84,4 +89,9 @@ export function usePrefetchHiRes(sessions: MediaSession[]) {
   useEffect(() => {
     sessions.filter((s) => s.playing).forEach(requestHiRes);
   }, [keys]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The normal-size art (shown while the big one loads, and for videos): ready ahead too.
+  const arts = sessions.filter((s) => s.playing).map((s) => s.artworkWide ?? s.artwork ?? "").join("\u0002");
+  useEffect(() => {
+    sessions.filter((s) => s.playing).forEach((s) => prepareBlurred(s.artworkWide ?? s.artwork));
+  }, [arts]); // eslint-disable-line react-hooks/exhaustive-deps
 }

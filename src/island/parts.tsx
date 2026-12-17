@@ -1,4 +1,5 @@
 import { motion, useAnimationControls, useMotionValue, useSpring } from "motion/react";
+import { blurred, makeBlurred } from "../lib/blur";
 import { levels, startAudio } from "../lib/audio";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
@@ -68,41 +69,6 @@ export function useArtAspect(src: string | null): number {
 //           (glows); the art fills ~62 % of it, so it's drawn ~60 % larger than the art;
 //   "soft": a small blot in the middle with a wide fully transparent border, for layers
 //           stretched across a whole area (no edge can ever show).
-
-const blurred = new Map<string, string | null>();
-const blurWaiting = new Map<string, Array<() => void>>();
-
-function makeBlurred(src: string, kind: "fill" | "glow" | "soft", done: () => void) {
-  const key = `${kind}|${src}`;
-  if (blurred.has(key)) return done();
-  const q = blurWaiting.get(key);
-  if (q) return void q.push(done);
-  blurWaiting.set(key, [done]);
-  const img = new Image();
-  const finish = (url: string | null) => {
-    blurred.set(key, url);
-    if (blurred.size > 80) blurred.delete(blurred.keys().next().value!);
-    blurWaiting.get(key)?.forEach((f) => f());
-    blurWaiting.delete(key);
-  };
-  img.onload = () => {
-    try {
-      const n = 64;
-      const c = document.createElement("canvas");
-      c.width = c.height = n;
-      const ctx = c.getContext("2d")!;
-      ctx.filter = kind === "fill" ? "blur(3px) saturate(1.6)" : kind === "soft" ? "blur(6px) saturate(1.6)" : "blur(4px) saturate(1.9) brightness(1.25)";
-      if (kind === "fill") ctx.drawImage(img, -6, -6, n + 12, n + 12); // past the edges: no dark rim
-      else if (kind === "soft") ctx.drawImage(img, 18, 18, n - 36, n - 36); // ≥ 12 px of nothing around it
-      else ctx.drawImage(img, 12, 12, n - 24, n - 24); // ~8 px of nothing around the blur
-      finish(c.toDataURL(kind === "fill" ? "image/jpeg" : "image/png", 0.85));
-    } catch {
-      finish(null);
-    }
-  };
-  img.onerror = () => finish(null);
-  img.src = src;
-}
 
 /** A pre-blurred copy of `src` (null until it's ready, or if it can't be made). */
 export function useBlurred(src: string | null, kind: "fill" | "glow" | "soft"): string | null {

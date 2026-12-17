@@ -1,3 +1,4 @@
+import { whenIdle } from "../lib/blur";
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, useTransform, type MotionValue } from "motion/react";
 import { getSvgPath } from "figma-squircle";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -97,6 +98,8 @@ type Mode = "idle" | "compact" | "expanded" | "ai" | "hud" | "banner" | "activit
 const AI_W = 440;
 type Tab = ModuleId | "downloads";
 type WarmTab = Exclude<Tab, "ai">;
+// Panels with canvases or many layers: kept mounted a few frames longer while warming up.
+const HEAVY = new Set<string>(["media", "weather", "controls", "today", "dock"]);
 
 interface Size { w: number; h: number; r: number }
 
@@ -348,6 +351,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       const step = (k: number) => (k <= 0 ? (clearTimeout(t), res()) : requestAnimationFrame(() => step(k - 1)));
       step(n);
     });
+  // Each warm-up step starts in a quiet moment, so it never competes with launch work.
+  const idle = () => new Promise<void>((res) => whenIdle(res, 400));
   useEffect(() => {
     if (!expanded) return;
     setWarmTab(null);
@@ -362,6 +367,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     (async () => {
       await frames(20);
       for (const t of ["media", "cover"] as const) {
+        await idle();
         if (dead) return;
         setWarmTab(t);
         await frames(t === "cover" ? 70 : 4);
@@ -385,8 +391,10 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       if (session?.artwork) order.splice(1, 0, "cover");
       for (const t of order) {
         if (dead || warmDone.current) return;
+        await idle();
+        if (dead || warmDone.current) return;
         setWarmTab(t);
-        await frames(t === "cover" ? 70 : 3);
+        await frames(t === "cover" ? 70 : HEAVY.has(t) ? 6 : 3);
       }
       if (session?.artwork) warmedArt.current = true;
       warmDone.current = true;

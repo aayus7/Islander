@@ -415,7 +415,7 @@ function Round({ label, on: isOn, tint, dark, onClick, icon }: { label: string; 
  */
 function VSlider({ value, onChange, onCommit, icon, disabled, title }: { value: number; onChange(v: number): void; onCommit?(v: number): void; icon: (v: number) => React.ReactNode; disabled?: boolean; title?: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ x: number; y: number; v: number; h: number; w: number } | null>(null);
+  const drag = useRef<{ x: number; y: number; v: number; h: number; w: number; up: number; down: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [hover, setHover] = useState(false);
   // Jelly physics: `st` = how far it's stretched past an end (0..1, goes a little
@@ -461,14 +461,24 @@ function VSlider({ value, onChange, onCommit, icon, disabled, title }: { value: 
           /* synthetic pointer */
         }
         const r = ref.current!.getBoundingClientRect();
-        drag.current = { x: e.clientX, y: e.clientY, v: pct, h: r.height, w: r.width };
+        // iOS-style: the drag is relative, and if the screen edge is closer than the
+        // slider's own height would need, it fills faster so the cursor reaches 100%
+        // (or 0%) right as it reaches the top (or bottom) of the screen.
+        const scr = window.screen as Screen & { availTop?: number };
+        const top = scr.availTop ?? 0;
+        const roomUp = Math.max(24, e.screenY - top - 4);
+        const roomDown = Math.max(24, top + scr.availHeight - e.screenY - 4);
+        const up = Math.max(1 / r.height, (1 - pct) / roomUp);
+        const down = Math.max(1 / r.height, pct / roomDown);
+        drag.current = { x: e.clientX, y: e.clientY, v: pct, h: r.height, w: r.width, up, down };
         setDragging(true);
         animate(press, 1, { type: "spring", stiffness: 520, damping: 26 });
       }}
       onPointerMove={(e) => {
         const d = drag.current;
         if (!d) return;
-        const raw = d.v + (d.y - e.clientY) / d.h;
+        const dy = d.y - e.clientY; // + = up
+        const raw = d.v + dy * (dy > 0 ? d.up : d.down);
         const over = raw > 1 ? raw - 1 : raw < 0 ? -raw : 0;
         if (over > 0) originY.set(raw > 1 ? 1 : 0);
         // Rubber-band resistance: easy at first, firmer the further you pull.

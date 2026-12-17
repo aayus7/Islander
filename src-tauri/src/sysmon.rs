@@ -11,12 +11,24 @@ pub struct Stats {
     pub cpu: f64,
     pub gpu: Option<f64>,
     pub ram_used: u64,
+    /// Usable memory (what the percentage is of, like Task Manager).
     pub ram_total: u64,
-    pub disk_used: u64,
-    pub disk_total: u64,
-    pub disk_name: String,
+    /// Installed memory (Task Manager's headline figure); 0 when unknown.
+    pub ram_installed: u64,
+    /// Every fixed drive, system drive first.
+    pub drives: Vec<Drive>,
     pub down: f64,
     pub up: f64,
+    /// Laptop battery, when there is one.
+    pub battery: Option<crate::power::PowerStatus>,
+}
+
+#[derive(Serialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Drive {
+    pub name: String,
+    pub used: u64,
+    pub total: u64,
 }
 
 /// How many open System tabs want updates (the thread idles at 0).
@@ -44,9 +56,9 @@ mod imp {
     use super::*;
     use std::time::Duration;
     use windows::core::{w, PCWSTR};
-    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
     use windows::Win32::System::Performance::*;
-    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows::Win32::System::SystemInformation::{GetPhysicallyInstalledSystemMemory, GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
     struct Pdh {
         query: PDH_HQUERY,
@@ -103,59 +115,110 @@ mod imp {
         Some(buf.iter().filter(|i| i.FmtValue.CStatus == 0).map(|i| i.FmtValue.Anonymous.doubleValue).sum())
     }
 
-    fn memory() -> (u64, u64) {
+    fn memory() -> (u64, u64, u64) {
         let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+        let mut kb = 0u64;
         unsafe {
+            let installed = if GetPhysicallyInstalledSystemMemory(&mut kb).is_ok() { kb * 1024 } else { 0 };
             if GlobalMemoryStatusEx(&mut m).is_ok() {
-                return (m.ullTotalPhys - m.ullAvailPhys, m.ullTotalPhys);
+                return (m.ullTotalPhys - m.ullAvailPhys, m.ullTotalPhys, installed.max(m.ullTotalPhys));
             }
         }
-        (0, 0)
+        (0, 0, 0)
     }
 
-    fn disk() -> (u64, u64, String) {
-        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-        let path: Vec<u16> = format!("{drive}\\").encode_utf16().chain(Some(0)).collect();
+    /// Used/total for one drive root such as "C:".
+    fn drive(name: &str) -> Option<Drive> {
+        let path: Vec<u16> = format!("{name}\\").encode_utf16().chain(Some(0)).collect();
         let (mut free, mut total) = (0u64, 0u64);
         unsafe {
-            let _ = GetDiskFreeSpaceExW(PCWSTR(path.as_ptr()), None, Some(&mut total), Some(&mut free));
+            GetDiskFreeSpaceExW(PCWSTR(path.as_ptr()), None, Some(&mut total), Some(&mut free)).ok()?;
         }
-        (total.saturating_sub(free), total, drive)
+        (total > 0).then(|| Drive { name: name.to_string(), used: total.saturating_sub(free), total })
+    }
+
+    /// All fixed (internal) drives, the system drive first. Removable, network and
+    /// optical drives are skipped: querying them can block or spin up hardware.
+    fn drives() -> Vec<Drive> {
+        let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()).to_uppercase();
+        let mask = unsafe { GetLogicalDrives() };
+        let mut out: Vec<Drive> = Vec::new();
+        for i in 0..26u32 {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            let name = format!("{}:", (b'A' + i as u8) as char);
+            let root: Vec<u16> = format!("{name}\\").encode_utf16().chain(Some(0)).collect();
+            const DRIVE_FIXED: u32 = 3;
+            if unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } != DRIVE_FIXED {
+                continue;
+            }
+            if let Some(d) = drive(&name) {
+                out.push(d);
+            }
+        }
+        if let Some(i) = out.iter().position(|d| d.name == system) {
+            let d = out.remove(i);
+            out.insert(0, d);
+        } else if let Some(d) = drive(&system) {
+            out.insert(0, d);
+        }
+        out
     }
 
     pub fn run(app: AppHandle) {
         let mut pdh: Option<Pdh> = None;
+        let mut idle = true;
+        // Free space barely moves: read the drives every few seconds, not every second
+        // (each read touches every drive).
+        let mut disks: (Vec<Drive>, Option<std::time::Instant>) = (Vec::new(), None);
         loop {
             if WATCHERS.load(Ordering::Relaxed) == 0 {
+                idle = true;
                 std::thread::sleep(Duration::from_millis(400));
                 continue;
             }
             if pdh.is_none() {
                 pdh = unsafe { open() };
                 std::thread::sleep(Duration::from_millis(400)); // rates need two samples
+                idle = false;
             }
             let Some(p) = &pdh else {
                 std::thread::sleep(Duration::from_secs(2));
                 continue;
             };
+            if idle {
+                // Panel just opened after a while: without a fresh first sample the rates
+                // would be the average since it was last open (minutes of history).
+                idle = false;
+                unsafe {
+                    PdhCollectQueryData(p.query);
+                }
+                std::thread::sleep(Duration::from_millis(400));
+            }
+            if disks.1.map_or(true, |t| t.elapsed() > Duration::from_secs(5)) {
+                disks = (drives(), Some(std::time::Instant::now()));
+            }
             unsafe {
                 PdhCollectQueryData(p.query);
-                let (ram_used, ram_total) = memory();
-                let (disk_used, disk_total, disk_name) = disk();
+                let (ram_used, ram_total, ram_installed) = memory();
+                let power = crate::power::status();
                 let stats = Stats {
                     cpu: single(p.cpu).unwrap_or(0.0).clamp(0.0, 100.0),
                     gpu: p.gpu.and_then(|g| sum(g)).map(|v| v.clamp(0.0, 100.0)),
                     ram_used,
                     ram_total,
-                    disk_used,
-                    disk_total,
-                    disk_name,
+                    ram_installed,
+                    drives: disks.0.clone(),
                     down: sum(p.down).unwrap_or(0.0).max(0.0),
                     up: sum(p.up).unwrap_or(0.0).max(0.0),
+                    battery: power.has_battery.then_some(power),
                 };
                 let _ = app.emit("stats://update", stats);
             }
-            std::thread::sleep(Duration::from_millis(500));
+            // Once a second, like Task Manager: CPU and network rates averaged over a
+            // full second read the same as Task Manager instead of jumping around.
+            std::thread::sleep(Duration::from_millis(1000));
         }
     }
 }

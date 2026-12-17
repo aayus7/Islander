@@ -1,20 +1,21 @@
-Islander 0.9.5
+Islander 0.9.6
 
-The cover card
-- Click the cover in the music player and it grows into a big cover card: the art in high resolution, the title, a scrubber and play/pause/next/previous, all gliding in from the player. Click it (or press Esc) to go back; everything glides back into place.
-- Sharp covers: Spotify and most players only give Windows a small copy, so Islander looks up the same cover at full size (Apple's iTunes and Deezer, used only when the artist and title match). Covers are remembered, so the next song from the same album, and anything you've played before, shows instantly, even after a restart.
-- Movie and series posters in full resolution, from IMDb.
-- The cover leans toward your cursor like an Apple TV poster, with a moving shine and a shadow that shifts with it. It eases back when you pause.
-- A glow behind the cover pulses with the music, and the whole island fills with the cover's own colours, changing smoothly with each song.
-- On a track change the big cover turns like the small one. Works on every edge of the screen.
+Setup
+- New first-run Setup: a short tour (skippable), a guide to sharing with your phone through LocalSend, and connecting the browser extension. It shows once after this update too; your settings are kept, and Settings > About can run it again.
+- The browser extension is now in the stores: Chrome Web Store (Chrome, Edge, Brave, Opera) and Firefox Add-ons. Setup and Settings link straight to them.
 
-Videos and movies
-- YouTube and other videos show their thumbnail at its real wide shape, in the player and in the cover card, instead of a square crop.
-- VLC: partial support. VLC doesn't report to Windows' media controls, so Islander reads its window: you get the title, the movie poster and play/pause and next/previous, but no scrubber.
-- Browser extension 1.6: sends sharp, uncropped video thumbnails, and stays connected while a video is paused (Firefox used to drop it after a while, falling back to the browser logo and a blurry thumbnail). Update the extension to get these.
+Performance tab
+- Battery level and charging status at the top right (laptops).
+- Click the Disk ring to switch between your drives; dots show which one you're on, and it remembers your choice.
+- Memory and storage now use the same units as Windows (a "1 TB" drive shows 931 GB), and memory is shown against your installed RAM, like Task Manager.
+- CPU, GPU and network update once a second like Task Manager, so the numbers match it instead of jumping around.
 
-Also
-- Islander has a tray icon: click it for Settings; its menu shows or hides the island, or quits.
-- Switching between sources in the player is animated: the cover resizes and the title crossfades.
-- Lighter: the new glows and colour background are drawn from tiny pre-blurred images, so the cover card costs about as much as the plain player.
-- Stremio was listed as supported but never worked; it's no longer mentioned.
+Smoother and steadier
+- Frame rate has a new Auto setting (the default for new installs): live visuals follow the refresh rate of whichever screen the island is on, also when you move it to another monitor. Pick Auto in Settings > Animation to switch to it.
+- High refresh rates (144/240 Hz) no longer risk freezing the island: the waveform sends fewer updates and eases between them on every frame, so it stays smooth.
+- Changing resolution or display scaling (for example 4K <-> 1440p) puts the island back in place instead of leaving it off-centre or off-screen.
+- Small screens (720p) no longer squash the island's layout.
+- Uses noticeably less memory: artwork is kept once instead of being copied into every cache, and old covers are let go.
+
+Controls
+- The volume and brightness sliders in Control Center drag like iOS: if the edge of the screen is close, they fill faster, so you can always reach 0% or 100%.

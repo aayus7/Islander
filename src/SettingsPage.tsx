@@ -480,11 +480,12 @@ function MotionPage() {
           <Slider min={0.25} max={2} step={0.05} value={s.animSpeed} onChange={(v) => update({ animSpeed: v })} />
         </Row>
       </Group>
-      <Group footer="Match your display's refresh rate for the smoothest waveform and glass. Higher rates use a little more power.">
+      <Group footer="Auto follows the refresh rate of whichever screen the island is on, including when you move it to another monitor. Pick a fixed rate only to save power.">
         <Row label="Frame rate" stack>
           <Segmented<string>
             value={String(s.frameRate)}
             options={[
+              ["0", "Auto"],
               ["60", "60 Hz"],
               ["120", "120 Hz"],
               ["144", "144 Hz"],
@@ -713,7 +714,7 @@ function About() {
 
 /* ---------- building blocks ---------- */
 
-function Ico({ d, solid, fillHalf }: { d: string; round?: boolean; solid?: boolean; fillHalf?: boolean }) {
+export function Ico({ d, solid, fillHalf }: { d: string; round?: boolean; solid?: boolean; fillHalf?: boolean }) {
   if (fillHalf)
     return (
       <svg width="15" height="15" viewBox="0 0 24 24">
@@ -728,7 +729,7 @@ function Ico({ d, solid, fillHalf }: { d: string; round?: boolean; solid?: boole
   );
 }
 
-function Group({ title, footer, children }: { title?: string; footer?: string; children: ReactNode }) {
+export function Group({ title, footer, children }: { title?: string; footer?: string; children: ReactNode }) {
   return (
     <section className="sp-group">
       {title && <div className="sp-title">{title}</div>}
@@ -738,7 +739,7 @@ function Group({ title, footer, children }: { title?: string; footer?: string; c
   );
 }
 
-function Row({ label, value, hint, stack, icon, children }: { label: string; value?: string; hint?: string; stack?: boolean; icon?: ReactNode; children: ReactNode }) {
+export function Row({ label, value, hint, stack, icon, children }: { label: string; value?: string; hint?: string; stack?: boolean; icon?: ReactNode; children: ReactNode }) {
   const q = useContext(QueryCtx);
   if (q && !`${label} ${hint ?? ""}`.toLowerCase().includes(q)) return null;
   return (
@@ -769,7 +770,7 @@ function Row({ label, value, hint, stack, icon, children }: { label: string; val
   );
 }
 
-function Switch({ on, onChange, disabled }: { on: boolean; onChange(v: boolean): void; disabled?: boolean }) {
+export function Switch({ on, onChange, disabled }: { on: boolean; onChange(v: boolean): void; disabled?: boolean }) {
   return (
     <button className={`sp-switch ${on ? "on" : ""}`} role="switch" aria-checked={on} disabled={disabled} onClick={() => onChange(!on)}>
       <motion.span layout transition={{ type: "spring", stiffness: 700, damping: 38 }} />

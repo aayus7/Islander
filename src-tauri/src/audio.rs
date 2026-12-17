@@ -123,7 +123,13 @@ mod imp {
         let mut last_frame = Instant::now();
 
         loop {
-            let fps = crate::settings::FPS.load(Ordering::Relaxed).clamp(30, 240) as u64;
+            // At most 120 updates a second: the island eases between them at the screen's own
+            // refresh rate (so 144/240 Hz stays smooth), and the webview is never flooded with
+            // hundreds of events a second, which could stall it. Auto (0) = 120.
+            let fps = match crate::settings::FPS.load(Ordering::Relaxed) {
+                0 => 120,
+                f => f.clamp(30, 120),
+            } as u64;
             std::thread::sleep(Duration::from_micros(1_000_000 / fps).min(FRAME));
             if failed.load(Ordering::Relaxed) {
                 return Err("stream stopped".into());

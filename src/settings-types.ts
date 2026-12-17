@@ -45,7 +45,7 @@ export interface AppSettings {
   hideInFullscreen: boolean;
   /** Tuck the island away until the cursor touches the top edge. */
   autoHide: boolean;
-  /** Animation target frame rate for live visuals (waveform, glass). */
+  /** Live-visual update rate (waveform, glass); 0 = Auto, follows each display. */
   frameRate: number;
   /** Replace Windows' volume flyout and notification banners with the island's. */
   takeover: boolean;
@@ -57,6 +57,10 @@ export interface AppSettings {
   moveTipShown: boolean;
   /** Browsers already shown the one-time "get the extension" prompt. */
   extTips: string[];
+  /** First-run Setup finished; until then the island stays off. */
+  setupDone: boolean;
+  /** Setup finished without a browser extension ("My browser isn't listed"). */
+  setupNoBrowser: boolean;
   /** "inter" = bundled Inter (default); "system" = SF Pro if installed, else Segoe UI. */
   font: "inter" | "system";
   /** Nearby sharing (LocalSend) in the Shelf. */
@@ -112,13 +116,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dnd: false,
   hideInFullscreen: true,
   autoHide: false,
-  frameRate: 60,
+  frameRate: 0,
   takeover: true,
   launchAtLogin: true,
   dock: "top",
   dockAlong: "center",
   moveTipShown: false,
   extTips: [],
+  setupDone: false,
+  setupNoBrowser: false,
   font: "inter",
   nearbySharing: true,
   nearbyName: "",

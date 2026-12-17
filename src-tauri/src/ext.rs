@@ -100,6 +100,24 @@ pub fn set_app(app: tauri::AppHandle) {
     let _ = APP.set(app);
 }
 
+/// First-run Setup is waiting for this connection, and the user is most likely still in
+/// their browser's store page. Bring Setup back in front so they see it go green.
+fn raise_setup() {
+    use tauri::Manager;
+    let Some(app) = APP.get() else { return };
+    let Some(win) = app.get_webview_window("setup") else { return };
+    let w = win.clone();
+    let _ = win.run_on_main_thread(move || {
+        let _ = w.unminimize();
+        let _ = w.show();
+        // Windows won't hand focus to a background app on request; pinning the window
+        // on top for a moment brings it forward anyway, then it behaves normally again.
+        let _ = w.set_always_on_top(true);
+        let _ = w.set_focus();
+        let _ = w.set_always_on_top(false);
+    });
+}
+
 pub(crate) fn emit_downloads(browser: &str, items: Option<Vec<Download>>) {
     use tauri::Emitter;
     let all: Vec<Download> = {
@@ -264,10 +282,11 @@ fn handle(stream: TcpStream, id: u64, on_change: fn()) -> Result<(), String> {
             Ok(Message::Text(t)) => match serde_json::from_str::<Incoming>(t.as_str()) {
                 Ok(Incoming::Hello { browser: b }) => {
                     let b = b.to_lowercase();
-                    with_conns(|c| {
-                        c.insert(b.clone(), Conn { id, sessions: vec![], tx: tx.clone() });
-                    });
+                    let fresh = with_conns(|c| c.insert(b.clone(), Conn { id, sessions: vec![], tx: tx.clone() }).is_none());
                     eprintln!("extension bridge: hello from {b}");
+                    if fresh {
+                        raise_setup();
+                    }
                     browser = Some(b);
                     on_change();
                 }

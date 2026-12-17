@@ -301,3 +301,60 @@ pub fn stack_above(top: &tauri::WebviewWindow, below: Option<&tauri::WebviewWind
         }
     }
 }
+
+/* ---------------- display changes ---------------- */
+
+static PREV_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+/// Set when Windows reports a resolution, scaling or monitor-layout change; the placement
+/// watcher in main.rs puts the island back where it belongs once things settle.
+pub static DISPLAY_CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+unsafe extern "system" fn island_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: windows::Win32::Foundation::WPARAM,
+    lp: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use std::sync::atomic::Ordering;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, MINMAXINFO, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_GETMINMAXINFO, WNDPROC,
+    };
+    let prev = PREV_PROC.load(Ordering::Relaxed);
+    let r = if prev == 0 {
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    } else {
+        let prev: WNDPROC = unsafe { std::mem::transmute::<isize, WNDPROC>(prev) };
+        unsafe { CallWindowProcW(prev, hwnd, msg, wp, lp) }
+    };
+    match msg {
+        // Windows caps a window at roughly the screen's size; on a small display (720p)
+        // that squashed the island's window and threw its layout off. Lift the cap: the
+        // window is transparent and click-through outside the island anyway.
+        WM_GETMINMAXINFO => {
+            let mmi = lp.0 as *mut MINMAXINFO;
+            if !mmi.is_null() {
+                unsafe {
+                    (*mmi).ptMaxTrackSize.x = 32000;
+                    (*mmi).ptMaxTrackSize.y = 32000;
+                }
+            }
+        }
+        WM_DISPLAYCHANGE | WM_DPICHANGED => DISPLAY_CHANGED.store(true, Ordering::Relaxed),
+        _ => {}
+    }
+    r
+}
+
+/// Hook the island's window messages for display changes. Call once, on the main thread.
+pub fn watch_display_changes(win: &tauri::WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::GWLP_WNDPROC;
+    let Ok(h) = win.hwnd() else { return };
+    let hwnd = HWND(h.0 as _);
+    if PREV_PROC.load(std::sync::atomic::Ordering::Relaxed) != 0 {
+        return;
+    }
+    unsafe {
+        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, island_proc as usize as isize);
+        PREV_PROC.store(prev, std::sync::atomic::Ordering::Relaxed);
+    }
+}

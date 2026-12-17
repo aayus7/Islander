@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-1c1c1e?style=for-the-badge" alt="Windows 10 and 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-1c1c1e?style=for-the-badge" alt="GPL-3.0"></a>
   <a href="https://chromewebstore.google.com/detail/islander-media-bridge/godincneomgpbkdeaehkhiimpcmbffce"><img src="https://img.shields.io/badge/Chrome%20Web%20Store-Get%20the%20extension-4285f4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Get the extension on the Chrome Web Store"></a>
+  <a href="https://addons.mozilla.org/firefox/addon/islander-media-bridge/"><img src="https://img.shields.io/badge/Firefox%20Add--ons-Get%20the%20extension-ff7139?style=for-the-badge&logo=firefoxbrowser&logoColor=white" alt="Get the extension on Firefox Add-ons"></a>
   <a href="https://ko-fi.com/aayus7"><img src="https://img.shields.io/badge/Ko--fi-Support%20Islander-ff5e5b?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Support Islander on Ko-fi"></a>
 </p>
 
@@ -27,7 +28,7 @@
   <img src="https://img.shields.io/badge/LocalSend-1c1c1e?style=flat-square&logo=localsend&logoColor=33a8f5" alt="LocalSend">
   <img src="https://img.shields.io/badge/AirPods%20%26%20Beats-1c1c1e?style=flat-square&logo=apple&logoColor=white" alt="AirPods and Beats">
   <a href="https://chromewebstore.google.com/detail/islander-media-bridge/godincneomgpbkdeaehkhiimpcmbffce"><img src="https://img.shields.io/badge/Chrome%20%C2%B7%20Edge-1c1c1e?style=flat-square&logo=googlechrome&logoColor=white" alt="Chrome and Edge (browser extension)"></a>
-  <img src="https://img.shields.io/badge/Firefox-1c1c1e?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Firefox (browser extension)">
+  <a href="https://addons.mozilla.org/firefox/addon/islander-media-bridge/"><img src="https://img.shields.io/badge/Firefox-1c1c1e?style=flat-square&logo=firefoxbrowser&logoColor=white" alt="Firefox (browser extension)"></a>
 </p>
 
 <p align="center">
@@ -254,8 +255,7 @@ install the **Islander Media Bridge** extension:
 - **Chrome**: [get it from the Chrome Web Store](https://chromewebstore.google.com/detail/islander-media-bridge/godincneomgpbkdeaehkhiimpcmbffce).
 - **Edge**: open the same [Chrome Web Store page](https://chromewebstore.google.com/detail/islander-media-bridge/godincneomgpbkdeaehkhiimpcmbffce), click **Allow extensions from other stores**
   when Edge asks, then **Add to Chrome**.
-- **Firefox**: coming soon to Firefox Add-ons. Until then: `about:debugging` → This Firefox →
-  Load Temporary Add-on → `extension/manifest.json`.
+- **Firefox**: [get it from Firefox Add-ons](https://addons.mozilla.org/firefox/addon/islander-media-bridge/).
 
 It only talks to the island on `127.0.0.1`; nothing leaves your PC. Release builds work without it.
 

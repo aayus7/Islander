@@ -80,6 +80,11 @@ pub struct Settings {
     pub move_tip_shown: bool,
     /// Browsers already shown the one-time "get the extension" prompt ("chrome", "edge", "firefox"…).
     pub ext_tips: Vec<String>,
+    /// First-run Setup finished (tour seen or skipped, browser extension connected).
+    /// Until then the island stays off and only the Setup window shows.
+    pub setup_done: bool,
+    /// Setup was finished through "My browser isn't listed" (no extension connected).
+    pub setup_no_browser: bool,
     /// Nearby sharing (LocalSend) in the Shelf: send to / receive from phones on this network.
     pub nearby_sharing: bool,
     /// The name other devices see ("" = this PC's name).
@@ -135,13 +140,15 @@ impl Default for Settings {
             hide_in_fullscreen: true,
             show_in_recordings: true,
             auto_hide: false,
-            frame_rate: 60,
+            frame_rate: 0,
             takeover: true,
             launch_at_login: true,
             dock: "top".into(),
             dock_along: "center".into(),
             move_tip_shown: false,
             ext_tips: Vec::new(),
+            setup_done: false,
+            setup_no_browser: false,
             font: "inter".into(),
             nearby_sharing: true,
             nearby_name: String::new(),
@@ -207,7 +214,10 @@ impl Settings {
         if self.weather_unit != "F" {
             self.weather_unit = "C".into();
         }
-        self.frame_rate = self.frame_rate.clamp(30, 240);
+        // 0 = Auto (follow whichever display the island is on).
+        if self.frame_rate != 0 {
+            self.frame_rate = self.frame_rate.clamp(30, 240);
+        }
         if !["black", "graphite", "midnight"].contains(&self.theme.as_str()) {
             self.theme = "black".into();
         }

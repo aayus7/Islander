@@ -4,18 +4,25 @@ import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "../../bridge";
 import { on, send } from "../../lib/native";
+import { BatteryGlyph } from "./Devices";
 import { ModHeader } from "./ui";
+
+export interface Drive {
+  name: string; // "C:"
+  used: number; // bytes
+  total: number;
+}
 
 export interface Stats {
   cpu: number; // %
   gpu: number | null; // %
   ramUsed: number; // bytes
-  ramTotal: number;
-  diskUsed: number;
-  diskTotal: number;
-  diskName: string;
+  ramTotal: number; // usable — the percentage is of this, like Task Manager
+  ramInstalled?: number; // installed (Task Manager's headline figure)
+  drives: Drive[]; // fixed drives, system drive first
   down: number; // bytes/s
   up: number;
+  battery?: { percent: number; charging: boolean } | null;
 }
 
 export function useStats() {
@@ -30,17 +37,20 @@ export function useStats() {
         const next: Stats = {
           cpu: 18 + 14 * Math.sin(t / 3) + Math.random() * 8,
           gpu: 35 + 30 * Math.sin(t / 5),
-          ramUsed: 11.2e9 + Math.sin(t / 7) * 0.4e9,
-          ramTotal: 16e9,
-          diskUsed: 412e9,
-          diskTotal: 512e9,
-          diskName: "C:",
+          ramUsed: 10.4 * GiB + Math.sin(t / 7) * 0.4 * GiB,
+          ramTotal: 15.7 * GiB,
+          ramInstalled: 16 * GiB,
+          drives: [
+            { name: "C:", used: 384 * GiB, total: 476 * GiB },
+            { name: "D:", used: 1.2 * 1024 * GiB, total: 1.82 * 1024 * GiB },
+          ],
+          battery: { percent: 76, charging: true },
           down: Math.max(0, 2.4e6 + Math.sin(t / 2) * 2e6),
           up: Math.max(0, 0.3e6 + Math.cos(t / 3) * 0.25e6),
         };
         hist.current = [...hist.current, { down: next.down, up: next.up, t: performance.now() }].slice(-60);
         setS(next);
-      }, 500);
+      }, 1000);
       return () => clearInterval(id);
     }
     send("stats_watch", { on: true });
@@ -58,18 +68,55 @@ export function useStats() {
 
 const level = (p: number) => (p >= 85 ? "#ff453a" : p >= 60 ? "#ffd60a" : "#30d158");
 
+const DRIVE_KEY = "islander.statsDrive";
+
 export function StatsPanel({ width, height }: { width: number; height: number }) {
   const { s, hist } = useStats();
-  const ram = s ? (s.ramUsed / s.ramTotal) * 100 : 0;
-  const disk = s && s.diskTotal ? (s.diskUsed / s.diskTotal) * 100 : 0;
+  const [driveName, setDriveName] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(DRIVE_KEY);
+    } catch {
+      return null;
+    }
+  });
+  const drives = s?.drives ?? [];
+  const drive = drives.find((d) => d.name === driveName) ?? drives[0];
+  const nextDrive = () => {
+    if (drives.length < 2 || !drive) return;
+    const n = drives[(drives.indexOf(drive) + 1) % drives.length].name;
+    setDriveName(n);
+    try {
+      localStorage.setItem(DRIVE_KEY, n);
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const ram = s && s.ramTotal ? (s.ramUsed / s.ramTotal) * 100 : 0;
+  const disk = drive && drive.total ? (drive.used / drive.total) * 100 : 0;
+  const bat = s?.battery;
   return (
     <div className="mod" style={{ width, height }}>
-      <ModHeader title="System" />
+      <ModHeader title="System">
+        {bat && (
+          <span className="stats-bat" title={bat.charging ? "Charging" : "On battery"}>
+            <span className="stats-bat-val">{Math.round(bat.percent)}%</span>
+            <BatteryGlyph level={bat.percent} color={bat.charging ? "#30d158" : bat.percent <= 20 ? "#ff453a" : "#ffffff"} charging={bat.charging} width={24} />
+          </span>
+        )}
+      </ModHeader>
       <div className="rings">
         <Ring label="CPU" value={s?.cpu ?? 0} ready={!!s} />
         <Ring label="GPU" value={s?.gpu ?? 0} ready={!!s && s.gpu != null} />
-        <Ring label="Memory" value={ram} ready={!!s} sub={s ? `${gb(s.ramUsed)}/${gb(s.ramTotal)} GB` : ""} />
-        <Ring label={`Disk ${s?.diskName ?? ""}`} value={disk} ready={!!s} sub={s ? `${gb(s.diskTotal - s.diskUsed)} GB free` : ""} />
+        <Ring label="Memory" value={ram} ready={!!s} sub={s ? `${size(s.ramUsed)}/${size(s.ramInstalled || s.ramTotal)} GB` : ""} />
+        <Ring
+          label={`Disk ${drive?.name ?? ""}`}
+          value={disk}
+          ready={!!drive}
+          sub={drive ? `${sizeUnit(drive.total - drive.used)} free` : ""}
+          onClick={drives.length > 1 ? nextDrive : undefined}
+          title={drives.length > 1 ? `Click to show ${drives[(drives.indexOf(drive!) + 1) % drives.length].name}` : undefined}
+          dots={drives.length > 1 ? { count: drives.length, at: drives.indexOf(drive!) } : undefined}
+        />
       </div>
       <div className="net">
         <div className="net-col">
@@ -90,13 +137,29 @@ export function StatsPanel({ width, height }: { width: number; height: number })
   );
 }
 
-function Ring({ label, value, ready, sub }: { label: string; value: number; ready: boolean; sub?: string }) {
+function Ring({
+  label,
+  value,
+  ready,
+  sub,
+  onClick,
+  title,
+  dots,
+}: {
+  label: string;
+  value: number;
+  ready: boolean;
+  sub?: string;
+  onClick?: () => void;
+  title?: string;
+  dots?: { count: number; at: number };
+}) {
   const R = 25;
   const C = 2 * Math.PI * R;
   const v = Math.max(0, Math.min(100, value));
   const color = level(v);
   return (
-    <div className="ring">
+    <div className={onClick ? "ring ring-click" : "ring"} onClick={onClick} title={title}>
       <svg style={{ display: "block", overflow: "visible" }} width="62" height="62" viewBox="0 0 62 62">
         <defs>
           <filter id="ring-glow" x="-50%" y="-50%" width="200%" height="200%">
@@ -137,6 +200,13 @@ function Ring({ label, value, ready, sub }: { label: string; value: number; read
       <span className="ring-val">{ready ? `${Math.round(v)}%` : "—"}</span>
       <span className="ring-label">{label}</span>
       {sub && <span className="ring-sub">{sub}</span>}
+      {dots && (
+        <span className="ring-dots">
+          {Array.from({ length: dots.count }, (_, i) => (
+            <i key={i} className={i === dots.at ? "on" : undefined} />
+          ))}
+        </span>
+      )}
     </div>
   );
 }
@@ -151,7 +221,7 @@ function Spark({ hist, color }: { hist: React.MutableRefObject<{ down: number; t
   const W = 120;
   const H = 30;
   const WINDOW = 15_000; // ms of history shown
-  const DELAY = 550; // one sample interval: the newest point enters from the right edge
+  const DELAY = 1050; // one sample interval: the newest point enters from the right edge
   const line = useRef<SVGPathElement>(null);
   const area = useRef<SVGPathElement>(null);
   const scale = useRef(1);
@@ -216,7 +286,11 @@ function Arrow({ down }: { down?: boolean }) {
   );
 }
 
-const gb = (b: number) => (b / 1e9 >= 100 ? (b / 1e9).toFixed(0) : (b / 1e9).toFixed(1));
+// Sizes in binary units, the way Windows (Task Manager, Explorer) shows them:
+// a "1 TB" drive is 931 GB, "16 GB" of RAM is 15.7 GB usable.
+const GiB = 1024 ** 3;
+const size = (b: number) => (b / GiB >= 100 ? (b / GiB).toFixed(0) : (b / GiB).toFixed(1));
+const sizeUnit = (b: number) => (b >= 1024 * GiB ? `${(b / (1024 * GiB)).toFixed(2)} TB` : `${size(b)} GB`);
 function rate(bps: number) {
   if (bps >= 1e6) return `${(bps / 1e6).toFixed(1)} MB/s`;
   if (bps >= 1e3) return `${(bps / 1e3).toFixed(0)} KB/s`;

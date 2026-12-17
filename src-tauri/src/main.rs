@@ -254,7 +254,9 @@ fn update_settings(app: AppHandle, state: tauri::State<'_, St>, patch: Value) ->
 
 #[tauri::command]
 fn reset_settings(app: AppHandle, state: tauri::State<'_, St>) -> Settings {
-    let (old, new) = state.store.reset();
+    let (old, _) = state.store.reset();
+    // Resetting preferences isn't reinstalling: Setup stays done.
+    let (_, new) = state.store.update(json!({ "setupDone": old.setup_done, "setupNoBrowser": old.setup_no_browser }));
     apply_settings(&app, &state, &old, &new);
     new
 }
@@ -271,6 +273,34 @@ fn show_context_menu(app: AppHandle, state: tauri::State<'_, St>) -> Result<(), 
     let r = win.popup_menu(&menu).map_err(|e| e.to_string());
     state.hold.store(false, Ordering::Relaxed);
     r
+}
+
+/// Setup is done: remember it, switch the island on and say hello.
+/// `no_browser`: finished through "My browser isn't listed" (no extension connected).
+#[tauri::command]
+fn setup_finish(app: AppHandle, state: tauri::State<'_, St>, no_browser: bool) {
+    let was_done = state.store.get().setup_done;
+    let (old, new) = state.store.update(json!({ "setupDone": true, "setupNoBrowser": no_browser }));
+    apply_settings(&app, &state, &old, &new);
+    if !was_done {
+        if let Some(win) = app.get_webview_window("island") {
+            let _ = win.set_ignore_cursor_events(true);
+            let _ = win.show();
+        }
+        register_hotkey(&app, "", &new.hide_hotkey);
+        register_hotkey(&app, "", &new.ai_hotkey);
+        takeover::set_banners(&app, new.notifications && new.takeover);
+        let _ = app.emit("island://welcome", ());
+    }
+    if let Some(w) = app.get_webview_window("setup") {
+        let _ = w.destroy();
+    }
+}
+
+/// Settings > About > "Run Setup again".
+#[tauri::command]
+async fn open_setup(app: AppHandle) -> Result<(), String> {
+    open_setup_window(&app).map_err(|e| e.to_string())
 }
 
 /// Must be `async`: on Windows, creating a window from a synchronous command blocks the
@@ -331,6 +361,10 @@ fn main() {
     #[cfg(not(debug_assertions))]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
         let state = app.state::<St>();
+        if !state.store.get().setup_done {
+            let _ = open_setup_window(app);
+            return;
+        }
         if state.hidden.load(Ordering::Relaxed) {
             set_island_hidden(app, &state, false, "Islander opened again");
         }
@@ -378,6 +412,8 @@ fn main() {
             dropin::drop_attach,
             startup::open_extension_folder,
             ext::ext_connected,
+            setup_finish,
+            open_setup,
             power::power_status,
             power::brightness_get,
             power::brightness_set,
@@ -476,6 +512,12 @@ fn main() {
             settings::FPS.store(s.frame_rate, Ordering::Relaxed);
             // Keep the login entry pointing at this copy (it moves on reinstall/update).
             startup::set(s.launch_at_login);
+            // Before sizing it: lifts Windows' screen-size cap on the window (small displays).
+            #[cfg(windows)]
+            {
+                win::watch_display_changes(&win);
+                spawn_display_watcher(app.handle().clone());
+            }
             place_island(&win, &state, &s, None)?;
             #[cfg(windows)]
             win::apply_overlay_styles(&win);
@@ -489,10 +531,15 @@ fn main() {
             }
             // Everything except the island itself is click-through.
             win.set_ignore_cursor_events(true)?;
-            win.show()?;
-
-            register_hotkey(app.handle(), "", &s.hide_hotkey);
-            register_hotkey(app.handle(), "", &s.ai_hotkey);
+            // First run (and the first start after the update that added it): Setup comes
+            // first, and the island switches on only once it's finished.
+            if s.setup_done {
+                win.show()?;
+                register_hotkey(app.handle(), "", &s.hide_hotkey);
+                register_hotkey(app.handle(), "", &s.ai_hotkey);
+            } else {
+                open_setup_window(app.handle())?;
+            }
             spawn_hit_tester(app.handle().clone(), state.clone());
             media::spawn(app.handle().clone());
             audio::spawn(app.handle().clone());
@@ -509,7 +556,7 @@ fn main() {
             takeover::KEYS.store(s.hud && s.takeover, Ordering::Relaxed);
             takeover::install_exit_guard();
             takeover::spawn_keys();
-            takeover::set_banners(app.handle(), s.notifications && s.takeover);
+            takeover::set_banners(app.handle(), s.setup_done && s.notifications && s.takeover);
             ext::set_app(app.handle().clone());
             dlmgr::spawn();
             updater::spawn(app.handle().clone());
@@ -623,6 +670,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, ev| match ev.id().as_ref() {
+            // Until Setup is finished the island isn't on yet: anything but Quit brings Setup back.
+            "tray_toggle" | "tray_settings" if !app.state::<St>().store.get().setup_done => {
+                let _ = open_setup_window(app);
+            }
             "tray_toggle" => {
                 let state = app.state::<St>();
                 let hide = !state.hidden.load(Ordering::Relaxed);
@@ -636,7 +687,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         })
         .on_tray_icon_event(|tray, ev| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
-                let _ = open_settings_window(tray.app_handle());
+                let app = tray.app_handle();
+                let _ = if app.state::<St>().store.get().setup_done { open_settings_window(app) } else { open_setup_window(app) };
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -706,6 +758,36 @@ fn pick_monitor(win: &WebviewWindow, s: &Settings, follow: Option<Monitor>) -> O
             .and_then(|i| win.available_monitors().ok()?.into_iter().nth(i)),
     }
     .or_else(|| win.primary_monitor().ok().flatten())
+}
+
+/// After a resolution, scaling or monitor-layout change, put the island back in place on
+/// its display (it kept its old pixel position and size, so it could end up off-centre,
+/// half off-screen or on the wrong monitor). Waits for the change to settle first:
+/// Windows sends several messages while it switches modes.
+#[cfg(windows)]
+fn spawn_display_watcher(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(400));
+        if !win::DISPLAY_CHANGED.swap(false, Ordering::Relaxed) {
+            continue;
+        }
+        // Let the mode switch finish (more messages may follow), then place once.
+        loop {
+            std::thread::sleep(Duration::from_millis(1200));
+            if !win::DISPLAY_CHANGED.swap(false, Ordering::Relaxed) {
+                break;
+            }
+        }
+        if MOVING.load(Ordering::Relaxed) {
+            continue;
+        }
+        let Some(w) = app.get_webview_window("island") else { continue };
+        let state = app.state::<St>();
+        let s = state.store.get();
+        let here = w.current_monitor().ok().flatten();
+        log_line("display changed: placing the island again".to_string());
+        let _ = place_island(&w, &state, &s, here);
+    });
 }
 
 /// Size the window for the current scale and put it at the top-centre of the chosen monitor.
@@ -1340,6 +1422,50 @@ fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
 }
 
 /* -------------------------------------------------------- settings window */
+
+/// The first-run Setup: a welcome, a short tour (skippable) and connecting the browser
+/// extension. Closing it before it's finished quits Islander (the island isn't on yet);
+/// the next start opens Setup again.
+fn open_setup_window(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(w) = app.get_webview_window("setup") {
+        w.unminimize()?;
+        w.show()?;
+        w.set_focus()?;
+        return Ok(());
+    }
+    let mica = windows_build() >= 22000;
+    let mut b = WebviewWindowBuilder::new(app, "setup", WebviewUrl::default())
+        .title("Set up Islander")
+        .inner_size(960.0, 640.0)
+        .resizable(false)
+        .maximizable(false)
+        .theme(Some(tauri::Theme::Dark))
+        .additional_browser_args(BROWSER_ARGS)
+        .center();
+    if mica {
+        b = b
+            .transparent(true)
+            .background_color(tauri::window::Color(0, 0, 0, 0))
+            .effects(tauri::utils::config::WindowEffectsConfig {
+                effects: vec![tauri::utils::WindowEffect::Mica],
+                ..Default::default()
+            })
+            .initialization_script("document.documentElement.setAttribute('data-mica','')");
+    } else {
+        b = b.background_color(tauri::window::Color(20, 20, 22, 255));
+    }
+    let w = b.build()?;
+    let handle = app.clone();
+    w.on_window_event(move |e| {
+        if let tauri::WindowEvent::CloseRequested { .. } = e {
+            let state = handle.state::<St>();
+            if !state.store.get().setup_done {
+                handle.exit(0);
+            }
+        }
+    });
+    Ok(())
+}
 
 fn open_settings_window(app: &AppHandle) -> tauri::Result<()> {
     if let Some(w) = app.get_webview_window("settings") {

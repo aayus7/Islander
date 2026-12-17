@@ -1,5 +1,5 @@
 import { AnimatePresence, animate, motion, useMotionTemplate, useMotionValue, useSpring, useTransform } from "motion/react";
-import { levels, startAudio } from "../lib/audio";
+import { onLevels, startAudio } from "../lib/audio";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { bridge, type MediaAction, type MediaSession, type OutputDevice } from "../bridge";
 import { fmtTime, livePosition, useArtColor, useNow } from "../lib/hooks";
@@ -1152,18 +1152,21 @@ function CardGlow({ src: art, radius }: { src: string | null; radius: number }) 
   useEffect(() => {
     let mean = 0;
     let variance = 0.01;
-    const update = () => {
-      const v = levels.map((l) => Math.pow(Math.max(0, Math.min(1, l.get())), 0.85));
+    let last = 0;
+    const update = (lv: readonly number[]) => {
+      const v = lv.map((l) => Math.pow(Math.max(0, Math.min(1, l)), 0.85));
       const x = v.reduce((a, b) => a + b, 0) / v.length;
-      mean += (x - mean) * 0.05;
-      variance += ((x - mean) ** 2 - variance) * 0.05;
+      // Time-based (≈ 0.33 s), so it behaves the same whatever the update rate.
+      const now = performance.now();
+      const a = 1 - Math.exp(-Math.min(100, now - (last || now - 16)) / 330);
+      last = now;
+      mean += (x - mean) * a;
+      variance += ((x - mean) ** 2 - variance) * a;
       const z = (x - mean) / (Math.sqrt(variance) + 0.02);
       // Silence (paused, quiet passage) rests low; otherwise centred on the song's level.
       energy.set(x < 0.02 ? 0 : Math.max(0, Math.min(1, 0.45 + z * 0.3)));
     };
-    // All six bands are set together on each audio update: recompute once, on the last.
-    const off = levels[levels.length - 1].on("change", update);
-    return () => off();
+    return onLevels(update);
   }, [energy]);
   const e = useSpring(energy, { stiffness: 900, damping: 55, mass: 0.5 });
   const scale = useTransform(e, (v) => 1.0 + v * 0.24);

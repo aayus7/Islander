@@ -156,7 +156,10 @@ mod imp {
                     }
                 }
                 // Glass follows the frame-rate setting (screen capture is costly, so at most 60 fps).
-                let fps = (crate::settings::FPS.load(Ordering::Relaxed) as u64 / 2).clamp(FPS, 60);
+                let fps = match crate::settings::FPS.load(Ordering::Relaxed) as u64 {
+                    0 => 60, // Auto
+                    f => (f / 2).clamp(FPS, 60),
+                };
                 let budget = Duration::from_millis(1000 / fps);
                 if let Some(rest) = budget.checked_sub(t0.elapsed()) {
                     std::thread::sleep(rest);

@@ -7,7 +7,9 @@ import { SettingsProvider } from "./lib/settings";
 import "./styles.css";
 import { installSmoothScroll } from "./lib/smoothScroll";
 
-const isSettings = bridge.windowLabel === "settings";
+const isSetup = bridge.windowLabel === "setup";
+// The Setup window shares the Settings look (same building blocks and styles).
+const isSettings = bridge.windowLabel === "settings" || isSetup;
 const isZones = bridge.windowLabel === "zones";
 const isFsVol = bridge.windowLabel === "fsvol";
 document.documentElement.classList.toggle("native", isTauri);
@@ -61,12 +63,13 @@ installSmoothScroll();
 // Each window only loads the code it shows: the island never parses the Settings app, the
 // drop-zone overlay or the browser preview, so it starts (and first opens) faster.
 const SettingsPage = lazy(() => import("./SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const SetupPage = lazy(() => import("./SetupPage").then((m) => ({ default: m.SetupPage })));
 const Zones = lazy(() => import("./Zones").then((m) => ({ default: m.Zones })));
 const FsVolume = lazy(() => import("./FsVolume").then((m) => ({ default: m.FsVolume })));
 const Preview = lazy(() => import("./Preview").then((m) => ({ default: m.Preview })));
 
 createRoot(document.getElementById("root")!).render(
   <Suspense fallback={null}>
-    {isZones ? <Zones /> : <SettingsProvider>{isSettings ? <SettingsPage /> : isFsVol ? <FsVolume /> : isTauri ? <App /> : <Preview />}</SettingsProvider>}
+    {isZones ? <Zones /> : <SettingsProvider>{isSetup ? <SetupPage /> : isSettings ? <SettingsPage /> : isFsVol ? <FsVolume /> : isTauri ? <App /> : <Preview />}</SettingsProvider>}
   </Suspense>,
 );

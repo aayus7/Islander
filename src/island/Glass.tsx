@@ -131,50 +131,49 @@ void main(){
     sdRound(c + e.xy, hb, uRadius) - sdRound(c - e.xy, hb, uRadius),
     sdRound(c + e.yx, hb, uRadius) - sdRound(c - e.yx, hb, uRadius)) + 1e-5);
 
-  // Lensing: the glass is thicker toward its rim, so the picture there is pulled inward,
-  // smoothly (a convex edge, no crease). Done on the blurred picture, so it can't streak.
-  float band = 56.0;
+  // The glass shows from the bottom up, like an iOS banner: g is 0 over the dark top
+  // (where text sits) and 1 along the bottom, where the panel turns to clear glass.
+  float fromBottom = uSize.y - px.y;
+  float g = smoothstep(uClearFrom, 0.0, fromBottom);
+
+  // Lensing, only in the glass part: the glass is thicker toward its rim, so the picture
+  // there is pulled inward, smoothly (a convex edge, no crease). Done on the blurred
+  // picture, so it can't streak.
+  float band = 40.0;
   float t = clamp(1.0 + d / band, 0.0, 1.0);
   float bend = t * t * (3.0 - 2.0 * t);
-  bend *= bend;
-  // A thick clear pane magnifies a little: sample slightly toward the centre.
-  vec2 uv = 0.5 + (px / uSize - 0.5) * mix(1.0, 0.965, uAmount);
-  vec2 shift = -n * bend * 64.0 / uSize * uAmount;
+  bend *= bend * g;
+  vec2 uv = px / uSize;
+  vec2 shift = -n * bend * 48.0 / uSize * uAmount;
 
   vec3 col;
   if (uHasTex > 0.5) {
-    // A hair of dispersion right at the edge, as light splits in a real lens.
-    vec2 disp = n * bend * 6.0 / uSize * uAmount;
+    // A little dispersion right at the bottom edge, as light splits in a real lens.
+    vec2 disp = n * bend * 5.0 / uSize * uAmount;
     vec3 blurred = vec3(tapB(uv + shift + disp).r, tapB(uv + shift).g, tapB(uv + shift - disp).b);
     vec3 sharp = texture(uSharp, clamp(uv, 0.001, 0.999)).rgb;
     col = mix(sharp, blurred, smoothstep(0.0, 0.6, uAmount));
-    // iOS-style vibrancy: richer colour, slightly lifted shadows, a little dimmer overall.
+    // iOS-style vibrancy: richer colour, a little dimmer overall.
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = mix(vec3(l), col, mix(1.0, 1.3, uAmount));
-    col = mix(col, col * 0.97 + 0.01, uAmount);
+    col = mix(vec3(l), col, mix(1.0, 1.35, uAmount));
+    col = mix(col, col * 0.95 + 0.012, uAmount);
   } else {
     col = vec3(0.07);
   }
 
   // Tint: dark at the top for readable text, clearing toward the bottom.
-  float fromBottom = uSize.y - px.y;
-  float clearT = smoothstep(uClearFrom, 0.0, fromBottom);
-  float tint = mix(uTintTop, uTintBottom, clearT) * mix(0.6, 1.0, uAmount);
+  float tint = mix(uTintTop, uTintBottom, g) * mix(0.6, 1.0, uAmount);
   col = mix(col, vec3(0.0), tint);
 
-  // Specular edge, like iOS 26 glass: a bright thin line where the rim faces the light
-  // (top-left) and a softer one on the opposite side (bottom-right), as light crosses the
-  // glass and catches its far edge. Plus a faint wider glow just inside the rim (its
-  // thickness).
-  vec2 L = normalize(vec2(-0.55, -0.85));
+  // Edge light: a faint thin rim all round (as before), brightening into a clear specular
+  // lip along the glass bottom, strongest where the edge faces down.
   float rim = smoothstep(1.8, 0.0, abs(d + 1.0));
-  float facing = pow(max(dot(-n, L), 0.0), 1.5);
-  float back = pow(max(dot(n, L), 0.0), 1.5);
-  col += rim * (0.12 + 0.7 * facing + 0.4 * back) * uAmount;
-  float lip = smoothstep(7.0, 0.0, -d) * (1.0 - smoothstep(0.0, 0.5, -d));
-  col += lip * (0.06 + 0.10 * max(facing, back)) * uAmount;
-  // The edge band, where the glass bends the picture, is a touch brighter (thicker glass).
-  col += bend * 0.06 * uAmount;
+  float down = max(n.y, 0.0);
+  col += rim * (0.07 + g * (0.22 + 0.45 * down)) * uAmount;
+  float lip = smoothstep(6.0, 0.0, -d) * (1.0 - smoothstep(0.0, 0.5, -d));
+  col += lip * g * (0.05 + 0.08 * down) * uAmount;
+  // The bent band along the bottom is a touch brighter (thicker glass).
+  col += bend * 0.05 * uAmount;
 
   o = vec4(col, 1.0);
 }`;

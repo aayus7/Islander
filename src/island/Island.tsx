@@ -53,7 +53,7 @@ const FRAME_H = 920; // tall enough for the AI panel and the cover card (a 720 p
 // The island's window (CSS px before the size scale; same as WIN_W/WIN_H in main.rs).
 // The frame sits in its middle; for each dock the whole layer is shifted so the island
 // hugs the matching window edge, and the window hugs that screen edge.
-const WIN_W = 740;
+export const WIN_W = 740;
 const WIN_H = 1000;
 /** Extra room below the frame for the open island's shadow to fade out. */
 const SHADOW_PAD = WIN_H - FRAME_H; // also leaves room for the tab dock under the tallest island

@@ -10,6 +10,8 @@ const { bridge } = await import("../src/bridge");
 const { weatherStore } = await import("../src/lib/weather");
 const { todoStore } = await import("../src/island/modules/Notes");
 const native = await import("../src/lib/native");
+// The island reports its hit areas in window coordinates (window = WIN_W wide, island centred).
+const { WIN_W } = await import("../src/island/Island");
 void native.on("__init", () => {});
 type Bus = { emit(e: string, p?: unknown): void; handle(c: string, f: (a?: Record<string, unknown>) => unknown): void };
 const bus = (window as unknown as { __islandDemo: Bus }).__islandDemo;
@@ -103,7 +105,7 @@ function hit() {
   const box = document.querySelector(".island")?.getBoundingClientRect();
   let inside = false;
   if (hr && box) {
-    const left = box.left + box.width / 2 - 280;
+    const left = box.left + box.width / 2 - WIN_W / 2;
     const inR = (r: R | null) => !!r && px >= left + r.x && px <= left + r.x + r.w && py >= r.y && py <= r.y + r.h;
     const dock = document.querySelector(".dock")?.getBoundingClientRect();
     // the island, its dock and the gap between them act as one surface
@@ -113,7 +115,7 @@ function hit() {
   if (inside) lastHover = performance.now();
   // tell the website where the island is, so the page stays clickable everywhere else
   if (hr && box) {
-    const left = box.left + box.width / 2 - 280;
+    const left = box.left + box.width / 2 - WIN_W / 2;
     const dock = document.querySelector(".dock")?.getBoundingClientRect();
     const r = { x: left + hr.island.x, y: hr.island.y, w: hr.island.w, h: hr.island.h };
     if (dock && dock.width > 0) { const x0 = Math.min(r.x, dock.left), x1 = Math.max(r.x + r.w, dock.right); r.x = x0; r.w = x1 - x0; r.h = dock.bottom - r.y; }

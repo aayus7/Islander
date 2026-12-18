@@ -1,37 +1,12 @@
-Islander 0.9.6
+Islander 0.9.7
 
-Setup
-- New first-run Setup: a short tour (skippable), a guide to sharing with your phone through LocalSend, and connecting the browser extension. It shows once after this update too; your settings are kept, and Settings > About can run it again.
-- The browser extension is now in the stores: Chrome Web Store (Chrome, Edge, Brave, Opera) and Firefox Add-ons. Setup and Settings link straight to them.
+Search and Ask: new glass
+- The glass behind Search and Ask has been rewritten. Its blur is smooth now, without the streaks and ghost copies you could see over busy wallpapers.
+- Like iOS, the panel stays dark behind the text, and the glass shows along the bottom, where the edge bends what's behind it and catches the light.
+- The glass eases in as the panel opens instead of appearing all at once.
 
-Performance tab
-- Battery level and charging status at the top right (laptops).
-- Click the Disk ring to switch between your drives; dots show which one you're on, and it remembers your choice.
-- Memory and storage now use the same units as Windows (a "1 TB" drive shows 931 GB), and memory is shown against your installed RAM, like Task Manager.
-- CPU, GPU and network update once a second like Task Manager, so the numbers match it instead of jumping around.
+Notch on dark screens
+- The notch no longer disappears against a black or very dark background: a thin grey outline appears around it then, and goes away again on lighter backgrounds.
 
-Smoother from the very first hover
-- No more stutter the first time you open the island, switch tabs, open the cover card or Search or Ask: right after launch Islander runs through all of it once, unseen, then fades in (it appears a few seconds after start-up).
-- A new song's cover and its blurred background are prepared in the background, so tapping the cover is instant.
-- Search or Ask's glass refreshes at 30 fps under Auto (60 made the island stutter while it was open).
-
-Fits every screen
-- New "Fit to screen" (Settings > Appearance, on by default): the island keeps the same share of the screen on every display: a little bigger on large or 4K screens, a little smaller on small ones. It re-fits when you move it to another monitor.
-
-Smoother and steadier
-- Frame rate has a new Auto setting (the default for new installs): live visuals follow the refresh rate of whichever screen the island is on, also when you move it to another monitor. Pick Auto in Settings > Animation to switch to it.
-- High refresh rates (144/240 Hz) no longer risk freezing the island: the waveform sends fewer updates and eases between them on every frame, so it stays smooth.
-- Changing resolution or display scaling (for example 4K <-> 1440p) puts the island back in place instead of leaving it off-centre or off-screen.
-- Small screens (720p) no longer squash the island's layout.
-- Uses noticeably less memory: artwork is kept once instead of being copied into every cache, and old covers are let go.
-
-Controls
-- The volume and brightness sliders in Control Center drag like iOS: if the edge of the screen is close, they fill faster, so you can always reach 0% or 100%.
-- The screenshot button now shows a "Screenshot taken" banner with a preview; click it to see the file.
-- Picking a tab from the bar under the island keeps it open for a moment, so you can reach it at its new size.
-
-Fixes
-- Alt+F4 no longer closes Islander: on the desktop it opens Windows' Shut Down dialog, otherwise it closes the window below the island, as you'd expect.
-- The waveform keeps going when headphones connect and take over the sound.
-- Connecting headphones while Islander was busy checking Bluetooth could skip their popup; it always shows now.
-- The idle notch gets a thin outline when the screen around it is black, so it doesn't disappear into a dark wallpaper.
+Screenshots
+- Screenshots taken with Islander's screenshot button no longer include the island.

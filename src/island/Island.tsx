@@ -347,7 +347,15 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   const bannerHover = useRef({ hover: false, on: false });
   if (bannerHover.current.hover !== hover) bannerHover.current = { hover, on: hover && !!banner };
   const onBanner = bannerHover.current.on;
-  const expanded = !lifted && !onBanner && (pinned || (expandOnHover ? hover : clickOpen && hover));
+  // Ghost open: at launch the island opens and closes once before it's shown, so its real
+  // first opening (the shape morph, the dock, the springs, the media panel) isn't the first
+  // time Chrome ever draws or runs any of it. It fades in once that's done (~1.5 s).
+  const [ghost, setGhost] = useState(false);
+  const ghostOn = bridge.isNative || (typeof location !== "undefined" && location.search.includes("ghost"));
+  const [ghostHidden, setGhostHidden] = useState(ghostOn);
+  const ghostRef = useRef(false);
+  ghostRef.current = ghost || ghostHidden;
+  const expanded = !lifted && !onBanner && (pinned || ghost || (expandOnHover ? hover : clickOpen && hover));
 
   /* ---- warm-up ----
    * WebView2 starts cold: the first time a panel mounts it parses/JITs its code, decodes images,
@@ -364,6 +372,38 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   // again the first time something plays, while the island is still closed.)
   const warmedArt = useRef(false);
   const [warmIdle, setWarmIdle] = useState(false); // the launch warm-up is over
+  // The ghost run itself (native app only; the preview just shows the island).
+  useEffect(() => {
+    if (!ghostOn) return;
+    let dead = false;
+    (async () => {
+      await Promise.race([document.fonts?.ready, frames(20)]);
+      await frames(6);
+      if (dead) return;
+      setGhost(true);
+      await frames(40); // open and settle
+      if (dead) return;
+      setGhost(false);
+      await frames(36); // close and settle
+      if (!dead) setGhostHidden(false);
+    })();
+    // Never leave it invisible, whatever happens.
+    const safety = window.setTimeout(() => {
+      setGhost(false);
+      setGhostHidden(false);
+    }, 4000);
+    return () => {
+      dead = true;
+      clearTimeout(safety);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // A real hover ends it at once.
+  useEffect(() => {
+    if (hover && ghostRef.current) {
+      setGhost(false);
+      setGhostHidden(false);
+    }
+  }, [hover]);
 
   const frames = (n: number) =>
     new Promise<void>((res) => {
@@ -374,7 +414,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   // Each warm-up step starts in a quiet moment, so it never competes with launch work.
   const idle = () => new Promise<void>((res) => whenIdle(res, 400));
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded || ghostRef.current) return;
     setWarmTab(null);
     warmDone.current = true;
     setWarmIdle(true);
@@ -924,6 +964,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
 
   /* ---- tell the backend where we are (for click-through + hover) ---- */
   useEffect(() => {
+    if (ghostRef.current) return; // the invisible warm-up opening: nothing to hover or click
     const s = sizeScale;
     const cx = origin.x + target.w / 2;
     const island = tucked
@@ -939,7 +980,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
           ? { x: (origin.x - GAP - BUBBLE) * s, y: origin.y * s, w: BUBBLE * s, h: BUBBLE * s }
           : { x: (origin.x + target.w + GAP) * s, y: origin.y * s, w: BUBBLE * s, h: BUBBLE * s };
     bridge.setHitRects(island, bubble);
-  }, [target.w, target.h, split, side, along, sizeScale, attached, tucked, origin.x, origin.y, below, above]);
+  }, [target.w, target.h, split, side, along, sizeScale, attached, tucked, origin.x, origin.y, below, above, ghost, ghostHidden]);
 
   // One-time prompt per browser: media playing in a browser without the extension connected
   // → point to the store page (tab titles, live streams and downloads need it).
@@ -1130,7 +1171,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   return (
     <div
       className={`stage ${mode === "ai" ? "ai-open" : ""}`}
-      style={{ zoom: sizeScale }}
+      style={ghost || ghostHidden ? { zoom: sizeScale, opacity: 0.004, pointerEvents: "none" } : { zoom: sizeScale, opacity: 1, transition: "opacity 0.35s ease" }}
       onPointerDown={(e) => {
         if (mode === "ai" && e.target === e.currentTarget) closeAi();
       }}

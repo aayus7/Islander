@@ -15,9 +15,10 @@ FIRST-RUN PERMISSIONS (one time each)
   list Wi-Fi networks; Islander never uses your location).
 
 BROWSER EXTENSION (YouTube / web players / downloads in the island)
-  The Islander Media Bridge extension is on its way to the Chrome Web Store and
-  Firefox Add-ons. Until then, Spotify, media players and other Windows apps
-  already show up in the island without it.
+  Islander Media Bridge - Setup links to it, or get it here:
+  - Chrome / Edge / Brave: https://chromewebstore.google.com/detail/islander-media-bridge/godincneomgpbkdeaehkhiimpcmbffce
+  - Firefox: https://addons.mozilla.org/firefox/addon/islander-media-bridge/
+  Spotify, media players and other Windows apps show up in the island without it.
 
 SHORTCUTS
 - Ctrl+Alt+D       hide / show the island
@@ -39,4 +40,4 @@ CREDITS
   (https://github.com/SpriteOvO/AirPodsDesktop) - licence included next to the files.
   Nearby sharing: compatible with LocalSend (localsend.org), Apache-2.0; Islander implements its open protocol.
   Inter typeface: The Inter Project Authors, SIL Open Font License 1.1.
-  Weather: Open-Meteo (CC BY 4.0). Posters: Cinemeta / MetaHub (Stremio).
+  Weather: Open-Meteo (CC BY 4.0). Album art: iTunes Search and Deezer. Posters: IMDb.

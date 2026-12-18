@@ -151,7 +151,12 @@ notes and to-dos, a file shelf, clipboard history and system stats. Turn off or 
 ## Install
 
 Download `Islander_<version>_x64-setup.exe` from [Releases](https://github.com/aayus7/Islander/releases/latest)
-and run it. Islander updates itself from then on. Right-click the island for Settings.
+and run it. Windows may show "Windows protected your PC" because the installer isn't code-signed yet:
+click **More info → Run anyway**.
+
+The first launch opens **Setup**: a short tour (skippable), sharing with your phone, and connecting the
+browser extension. Updating from an older version just asks for the extension. Islander updates itself
+from then on. Right-click the island for Settings.
 
 ## All features
 
@@ -194,8 +199,8 @@ and run it. Islander updates itself from then on. Right-click the island for Set
 | **Notes & To-Do** | A quick scratchpad and a Reminders-style checklist, saved automatically. |
 | **Shelf** | Drop files, folders or images on the island, then drag them out into any app. Open, show in Explorer, remove, and convert images to JPG/PNG/WebP. **Nearby sharing**: phones and computers running [LocalSend](https://localsend.org) show up under the Shelf; tap one to send your files, or receive from them (you're asked first; files land in Downloads and on the Shelf). |
 | **Clipboard** | History of copied text, links, images and files. Click to copy again, drag out, pin, delete. Content password managers mark as private is never recorded. |
-| **System** | Activity-style rings for CPU, GPU, memory and disk, plus live upload/download speed. |
-| **Controls** | Control Center: Wi-Fi and Bluetooth (with pages to join networks and connect headphones), brightness and volume sliders, Airplane mode, Do Not Disturb, Light/Dark, Screenshot, Lock, Sleep, and pinned apps, folders and URLs. |
+| **System** | Activity-style rings for CPU, GPU, memory and disk (click Disk to switch drives), live upload/download speed, and battery with charging status on laptops. Numbers match Task Manager. |
+| **Controls** | Control Center: Wi-Fi and Bluetooth (with pages to join networks and connect headphones), brightness and volume sliders (they fill faster near the screen edge, like iOS), Airplane mode, Do Not Disturb, Light/Dark, Screenshot (with a "Screenshot taken" banner and preview), Lock, Sleep, and pinned apps, folders and URLs. |
 
 ### Live activities & system
 - **Notifications**: Windows notifications appear as island banners with the app icon; for messaging
@@ -212,7 +217,7 @@ and run it. Islander updates itself from then on. Right-click the island for Set
 
 ### Settings
 macOS-style settings window (right-click the island → Settings) with search: behaviour, tabs, theme,
-transparency, size, font, animation style and speed, position, weather, AI, hotkeys, system pills,
+transparency, size (and **Fit to screen**, which keeps the island the same share of every display), font, animation style and speed, frame rate (Auto follows each screen's refresh rate), position, weather, AI, hotkeys, system pills,
 notifications, software updates and more. Every change applies live.
 
 ### Automatic updates

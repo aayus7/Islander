@@ -133,24 +133,24 @@ void main(){
 
   // Lensing: the glass is thicker toward its rim, so the picture there is pulled inward,
   // smoothly (a convex edge, no crease). Done on the blurred picture, so it can't streak.
-  float band = 26.0;
+  float band = 34.0;
   float t = clamp(1.0 + d / band, 0.0, 1.0);
   float bend = t * t * (3.0 - 2.0 * t);
   bend *= bend;
   vec2 uv = px / uSize;
-  vec2 shift = -n * bend * 16.0 / uSize * uAmount;
+  vec2 shift = -n * bend * 26.0 / uSize * uAmount;
 
   vec3 col;
   if (uHasTex > 0.5) {
     // A hair of dispersion right at the edge, as light splits in a real lens.
-    vec2 disp = n * bend * 1.2 / uSize * uAmount;
+    vec2 disp = n * bend * 2.2 / uSize * uAmount;
     vec3 blurred = vec3(tapB(uv + shift + disp).r, tapB(uv + shift).g, tapB(uv + shift - disp).b);
     vec3 sharp = texture(uSharp, clamp(uv, 0.001, 0.999)).rgb;
     col = mix(sharp, blurred, smoothstep(0.0, 0.6, uAmount));
     // iOS-style vibrancy: richer colour, slightly lifted shadows, a little dimmer overall.
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = mix(vec3(l), col, mix(1.0, 1.7, uAmount));
-    col = mix(col, col * 0.9 + 0.025, uAmount);
+    col = mix(vec3(l), col, mix(1.0, 1.45, uAmount));
+    col = mix(col, col * 0.94 + 0.015, uAmount);
   } else {
     col = vec3(0.07);
   }
@@ -201,10 +201,10 @@ function makeTex(gl: WebGL2RenderingContext) {
   return t;
 }
 
-/** The blur pyramid: levels at 1/2, 1/4, 1/8, 1/16 of the captured picture. */
-const LEVELS = 3;
-/** How wide the blur is, as the Kawase tap offset (≈ iOS's thick material at 1). */
-const BLUR_OFFSET = 1.6;
+/** The blur pyramid: two small steps (1/2, 1/4 size): a light blur, like iOS 26 glass. */
+const LEVELS = 2;
+/** How wide the blur is, as the Kawase tap offset (light, so shapes behind still read through the glass). */
+const BLUR_OFFSET = 0.55;
 
 /* ---------- component ---------- */
 

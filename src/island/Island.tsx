@@ -381,8 +381,28 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       await frames(6);
       if (dead) return;
       setGhost(true);
-      await frames(40); // open and settle
-      if (dead) return;
+      await frames(30); // open and settle
+      // Then swipe through every tab, there and back, the way you would by hand: each
+      // switch runs the real morph between sizes and the real panel entrance once. This is
+      // what made everything smooth after a manual swipe-through; now it happens unseen.
+      const tabs = tabsRef.current.filter((t) => t !== "ai");
+      const start = tabRef.current;
+      ghostStart.current = start;
+      for (const t of tabs) {
+        if (dead || !ghostRef.current) return;
+        setDir(1);
+        setTab(t);
+        await frames(12);
+      }
+      for (const t of [...tabs].reverse()) {
+        if (dead || !ghostRef.current) return;
+        setDir(-1);
+        setTab(t);
+        await frames(6);
+      }
+      if (dead || !ghostRef.current) return;
+      setTab(start);
+      await frames(12);
       setGhost(false);
       await frames(36); // close and settle
       if (!dead) setGhostHidden(false);
@@ -391,19 +411,21 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     const safety = window.setTimeout(() => {
       setGhost(false);
       setGhostHidden(false);
-    }, 4000);
+    }, 9000);
     return () => {
       dead = true;
       clearTimeout(safety);
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  // A real hover ends it at once.
+  // A real hover ends it at once (back on the tab it would have opened on).
+  const ghostStart = useRef<Tab | null>(null);
   useEffect(() => {
     if (hover && ghostRef.current) {
       setGhost(false);
       setGhostHidden(false);
+      if (ghostStart.current) setTab(ghostStart.current);
     }
-  }, [hover]);
+  }, [hover]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const frames = (n: number) =>
     new Promise<void>((res) => {
@@ -558,6 +580,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   // Opening the island: Media if something is playing, otherwise straight to AI.
   const wasExpanded = useRef(false);
   const tabLock = useRef(0);
+  const tabsRef = useRef<Tab[]>([]);
+  tabsRef.current = TABS;
   const tabRef = useRef(tab);
   tabRef.current = tab;
   useEffect(() => {

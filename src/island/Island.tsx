@@ -879,10 +879,16 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         : mode === "compact" && primary === "download"
           ? "rgba(48, 209, 88, 0.55)"
           : "rgba(255, 255, 255, 0.17)";
-  // Attached to the top edge (the notch look) it keeps its rim too: on a black wallpaper
-  // the island is otherwise invisible. The rim fades out toward the screen edge there, so
+  // Attached to the top edge (the notch look) it shows its rim only when what's around it
+  // is near black (the app checks the screen there once a second): there the island would
+  // otherwise be invisible. The rim fades out toward the screen edge there, so
   // there's no line along the top where island and screen meet.
-  const rimHidden = mode === "ai" || tucked;
+  const [darkAround, setDarkAround] = useState(false);
+  useEffect(() => {
+    call<boolean>("dark_around", undefined, false).then((v) => setDarkAround(!!v)).catch(() => {});
+    return on<boolean>("island://dark-around", (v) => setDarkAround(!!v));
+  }, []);
+  const rimHidden = mode === "ai" || tucked || (attached && !darkAround);
 
   /* ---- notch attachment (1 = joined to the top edge, 0 = floating) ---- */
   const att = useMotionValue(attached ? 1 : 0);

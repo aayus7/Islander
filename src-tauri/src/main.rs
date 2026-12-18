@@ -454,6 +454,7 @@ fn main() {
             system::sys_theme_toggle,
             system::sys_lock,
             system::sys_sleep,
+            dark_around,
             island_scale_now,
             system::sys_screenshot,
             system::launch,
@@ -564,6 +565,8 @@ fn main() {
                 open_setup_window(app.handle())?;
             }
             spawn_hit_tester(app.handle().clone(), state.clone());
+            #[cfg(windows)]
+            spawn_bg_probe(app.handle().clone(), state.clone());
             media::spawn(app.handle().clone());
             audio::spawn(app.handle().clone());
             audio::meters::spawn(media::mark_dirty);
@@ -1211,6 +1214,107 @@ fn run_move(app: &AppHandle, click: bool) {
             let _ = place_island(&win, &state, &s, Some(mon));
         }
     }
+}
+
+/* ------------------------------------------------------------ dark surroundings */
+
+/// Once a second, look at the screen just beside the island (two thin strips left and right
+/// of it, a little way out so its shadow isn't counted). When it's near black (a black wallpaper, a dark app) a black
+/// island would vanish into it, so the page shows the island's thin outline then.
+#[cfg(windows)]
+fn spawn_bg_probe(app: AppHandle, state: St) {
+    use windows::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+    };
+    std::thread::spawn(move || {
+        let mut dark: Option<bool> = None;
+        loop {
+            std::thread::sleep(Duration::from_millis(1000));
+            if !ISLAND_SHOWN.load(Ordering::Relaxed) || MOVING.load(Ordering::Relaxed) {
+                continue;
+            }
+            let Some(win) = app.get_webview_window("island") else { continue };
+            let (Ok(origin), Ok(scale)) = (win.outer_position(), win.scale_factor()) else { continue };
+            let i = state.hit.lock().unwrap().island;
+            if i.w <= 0.0 || i.h <= 0.0 {
+                continue;
+            }
+            // The island on screen (physical px), and the ring around it we look at.
+            let (ix, iy) = (origin.x + (i.x * scale).round() as i32, origin.y + (i.y * scale).round() as i32);
+            let (iw, ih) = ((i.w * scale).round() as i32, (i.h * scale).round() as i32);
+            let gap = (36.0 * scale).round() as i32; // past the island's shadow
+            let band = (10.0 * scale).round().max(2.0) as i32;
+            let (bx, by) = (ix - gap - band, iy.max(origin.y));
+            let (bw, bh) = (iw + 2 * (gap + band), (iy - by) + ih);
+            if bw <= 0 || bh <= 0 || bw > 4000 || bh > 2000 {
+                continue;
+            }
+            let lum = unsafe {
+                let screen = GetDC(None);
+                if screen.is_invalid() {
+                    continue;
+                }
+                let mem = CreateCompatibleDC(Some(screen));
+                let bmp = CreateCompatibleBitmap(screen, bw, bh);
+                let old = SelectObject(mem, bmp.into());
+                let ok = BitBlt(mem, 0, 0, bw, bh, Some(screen), bx, by, SRCCOPY).is_ok();
+                SelectObject(mem, old);
+                let mut bmi = BITMAPINFO::default();
+                bmi.bmiHeader = BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: bw,
+                    biHeight: -bh,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                };
+                let mut px = vec![0u8; (bw * bh * 4) as usize];
+                let rows = if ok { GetDIBits(mem, bmp, 0, bh as u32, Some(px.as_mut_ptr() as _), &mut bmi, DIB_RGB_COLORS) } else { 0 };
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(mem);
+                ReleaseDC(None, screen);
+                if rows == 0 {
+                    continue;
+                }
+                // Average brightness of the two strips beside the island.
+                let (mut sum, mut n) = (0f64, 0u32);
+                for y in (0..bh).step_by(2) {
+                    for x in (0..bw).step_by(2) {
+                        if x >= band && x < bw - band {
+                            continue;
+                        }
+                        let o = ((y * bw + x) * 4) as usize;
+                        let (b, g, r) = (px[o] as f64, px[o + 1] as f64, px[o + 2] as f64);
+                        sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                        n += 1;
+                    }
+                }
+                if n == 0 {
+                    continue;
+                }
+                sum / n as f64
+            };
+            // Hysteresis, so a wallpaper right at the edge doesn't make the outline blink.
+            let now = match dark {
+                Some(true) => lum < 40.0,
+                _ => lum < 24.0,
+            };
+            if dark != Some(now) {
+                dark = Some(now);
+                DARK_AROUND.store(now, Ordering::Relaxed);
+                let _ = app.emit("island://dark-around", now);
+            }
+        }
+    });
+}
+
+/// The page asks when it loads (the answer may have come before it was listening).
+static DARK_AROUND: AtomicBool = AtomicBool::new(false);
+#[tauri::command]
+fn dark_around() -> bool {
+    DARK_AROUND.load(Ordering::Relaxed)
 }
 
 /* ------------------------------------------------------------ hit testing */

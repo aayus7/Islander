@@ -893,6 +893,17 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     return on<boolean>("island://dark-around", (v) => setDarkAround(!!v));
   }, []);
   const rimHidden = mode === "ai" || tucked || (attached && !darkAround);
+  // As the notch, the rim fades out toward the screen edge (no line where island and screen
+  // meet). Set on the element directly: through Motion's style the fade was never taken off
+  // again, which left the top of the rim missing after leaving the notch (left/right edges).
+  const rimRef = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const el = rimRef.current;
+    if (!el) return;
+    const m = attached ? `linear-gradient(to bottom, transparent ${TOP}px, #000 ${TOP + 14}px)` : "";
+    el.style.maskImage = m;
+    el.style.setProperty("-webkit-mask-image", m);
+  }, [attached]);
 
   /* ---- notch attachment (1 = joined to the top edge, 0 = floating) ---- */
   const att = useMotionValue(attached ? 1 : 0);
@@ -1345,10 +1356,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
           height={FRAME_H}
           style={{
             opacity: rimJoinFade,
-            ...(attached
-              ? { maskImage: `linear-gradient(to bottom, transparent ${TOP}px, #000 ${TOP + 14}px)`, WebkitMaskImage: `linear-gradient(to bottom, transparent ${TOP}px, #000 ${TOP + 14}px)` }
-              : null),
           }}
+          ref={rimRef}
         >
           <motion.path
             d={rimPath}

@@ -133,24 +133,24 @@ void main(){
 
   // Lensing: the glass is thicker toward its rim, so the picture there is pulled inward,
   // smoothly (a convex edge, no crease). Done on the blurred picture, so it can't streak.
-  float band = 34.0;
+  float band = 44.0;
   float t = clamp(1.0 + d / band, 0.0, 1.0);
   float bend = t * t * (3.0 - 2.0 * t);
   bend *= bend;
   vec2 uv = px / uSize;
-  vec2 shift = -n * bend * 26.0 / uSize * uAmount;
+  vec2 shift = -n * bend * 42.0 / uSize * uAmount;
 
   vec3 col;
   if (uHasTex > 0.5) {
     // A hair of dispersion right at the edge, as light splits in a real lens.
-    vec2 disp = n * bend * 2.2 / uSize * uAmount;
+    vec2 disp = n * bend * 4.0 / uSize * uAmount;
     vec3 blurred = vec3(tapB(uv + shift + disp).r, tapB(uv + shift).g, tapB(uv + shift - disp).b);
     vec3 sharp = texture(uSharp, clamp(uv, 0.001, 0.999)).rgb;
     col = mix(sharp, blurred, smoothstep(0.0, 0.6, uAmount));
     // iOS-style vibrancy: richer colour, slightly lifted shadows, a little dimmer overall.
     float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    col = mix(vec3(l), col, mix(1.0, 1.45, uAmount));
-    col = mix(col, col * 0.94 + 0.015, uAmount);
+    col = mix(vec3(l), col, mix(1.0, 1.3, uAmount));
+    col = mix(col, col * 0.97 + 0.01, uAmount);
   } else {
     col = vec3(0.07);
   }
@@ -161,15 +161,19 @@ void main(){
   float tint = mix(uTintTop, uTintBottom, clearT) * mix(0.6, 1.0, uAmount);
   col = mix(col, vec3(0.0), tint);
 
-  // Specular edge: a thin highlight, brightest where it faces the light (top-left), with a
-  // brighter lip along the clear bottom where light leaves the glass.
-  float rim = smoothstep(1.6, 0.0, abs(d + 0.9));
-  float facing = max(dot(-n, normalize(vec2(-0.55, -0.85))), 0.0);
-  float under = max(dot(-n, vec2(0.0, 1.0)), 0.0) * clearT;
-  col += rim * (0.07 + 0.24 * facing + 0.45 * under) * uAmount;
-  // Soft inner sheen along the top edge.
-  float inner = smoothstep(16.0, 0.0, -d) * (1.0 - smoothstep(0.0, uSize.y * 0.5, px.y));
-  col += inner * 0.03 * uAmount;
+  // Specular edge, like iOS 26 glass: a bright thin line where the rim faces the light
+  // (top-left) and a softer one on the opposite side (bottom-right), as light crosses the
+  // glass and catches its far edge. Plus a faint wider glow just inside the rim (its
+  // thickness).
+  vec2 L = normalize(vec2(-0.55, -0.85));
+  float rim = smoothstep(1.8, 0.0, abs(d + 1.0));
+  float facing = pow(max(dot(-n, L), 0.0), 1.5);
+  float back = pow(max(dot(n, L), 0.0), 1.5);
+  col += rim * (0.10 + 0.55 * facing + 0.30 * back) * uAmount;
+  float lip = smoothstep(7.0, 0.0, -d) * (1.0 - smoothstep(0.0, 0.5, -d));
+  col += lip * (0.06 + 0.10 * max(facing, back)) * uAmount;
+  // The edge band, where the glass bends the picture, is a touch brighter (thicker glass).
+  col += bend * 0.04 * uAmount;
 
   o = vec4(col, 1.0);
 }`;
@@ -201,10 +205,10 @@ function makeTex(gl: WebGL2RenderingContext) {
   return t;
 }
 
-/** The blur pyramid: two small steps (1/2, 1/4 size): a light blur, like iOS 26 glass. */
-const LEVELS = 2;
+/** The blur pyramid: one step at half the captured picture: a light blur, like iOS 26 glass. */
+const LEVELS = 1;
 /** How wide the blur is, as the Kawase tap offset (light, so shapes behind still read through the glass). */
-const BLUR_OFFSET = 0.55;
+const BLUR_OFFSET = 0.9;
 
 /* ---------- component ---------- */
 

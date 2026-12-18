@@ -156,6 +156,7 @@ impl Default for Settings {
             ext_tips: Vec::new(),
             setup_done: false,
             setup_no_browser: false,
+            setup_upgrade: false,
             font: "inter".into(),
             nearby_sharing: true,
             nearby_name: String::new(),

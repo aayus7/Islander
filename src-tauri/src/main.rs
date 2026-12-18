@@ -527,6 +527,7 @@ fn main() {
                 hit: Mutex::new(HitRects {
                     island: Rect { x: (WIN_W - 126.0) / 2.0, y: 8.0, w: 126.0, h: 37.0 },
                     bubble: None,
+                    edge: Edge::Top,
                 }),
                 store: Store::load(path),
                 hidden: AtomicBool::new(false),

@@ -88,6 +88,9 @@ pub struct Settings {
     pub setup_done: bool,
     /// Setup was finished through "My browser isn't listed" (no extension connected).
     pub setup_no_browser: bool,
+    /// Updated from a version before Setup existed: Setup opens straight on connecting the
+    /// browser extension (the tour stays one click away) instead of starting from the top.
+    pub setup_upgrade: bool,
     /// Nearby sharing (LocalSend) in the Shelf: send to / receive from phones on this network.
     pub nearby_sharing: bool,
     /// The name other devices see ("" = this PC's name).
@@ -252,12 +255,18 @@ pub struct Store {
 
 impl Store {
     pub fn load(path: Option<PathBuf>) -> Self {
-        let settings = path
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-            .unwrap_or_default()
-            .sanitized();
+        let raw = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str::<Value>(&s).ok());
+        let mut settings = raw.clone().and_then(|v| serde_json::from_value::<Settings>(v).ok()).unwrap_or_default().sanitized();
+        // Settings saved by an older version: things that are new in this one start the way
+        // existing users would expect, not the way a fresh install does.
+        if let Some(Value::Object(m)) = &raw {
+            if !m.contains_key("setupDone") {
+                settings.setup_upgrade = true; // they know the island: just the extension step
+            }
+            if !m.contains_key("autoScale") {
+                settings.auto_scale = false; // their island doesn't change size on update
+            }
+        }
         let store = Self { path, inner: Mutex::new(settings) };
         let s = store.get();
         store.save(&s); // persists a newly generated device id

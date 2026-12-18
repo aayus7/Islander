@@ -193,6 +193,12 @@ fn glass_start(app: AppHandle, x: f64, y: f64, w: f64, h: f64) {
     glass::start(app, x, y, w, h);
 }
 
+/// Search or Ask's width, ahead of its first opening (the glass gets ready at that size).
+#[tauri::command]
+fn glass_prepare(app: AppHandle, w: f64) {
+    glass::prepare(app, w);
+}
+
 #[tauri::command]
 fn glass_update(x: f64, y: f64, w: f64, h: f64) {
     glass::update(x, y, w, h);
@@ -280,7 +286,7 @@ fn show_context_menu(app: AppHandle, state: tauri::State<'_, St>) -> Result<(), 
 #[tauri::command]
 fn setup_finish(app: AppHandle, state: tauri::State<'_, St>, no_browser: bool) {
     let was_done = state.store.get().setup_done;
-    let (old, new) = state.store.update(json!({ "setupDone": true, "setupNoBrowser": no_browser }));
+    let (old, new) = state.store.update(json!({ "setupDone": true, "setupNoBrowser": no_browser, "setupUpgrade": false }));
     apply_settings(&app, &state, &old, &new);
     if !was_done {
         if let Some(win) = app.get_webview_window("island") {
@@ -438,6 +444,7 @@ fn main() {
             set_output,
             ai_focus,
             open_ai_panel,
+            glass_prepare,
             glass_start,
             glass_update,
             glass_stop,
@@ -454,6 +461,7 @@ fn main() {
             system::sys_theme_toggle,
             system::sys_lock,
             system::sys_sleep,
+            set_dark_probe,
             dark_around,
             island_scale_now,
             system::sys_screenshot,
@@ -1231,7 +1239,8 @@ fn spawn_bg_probe(app: AppHandle, state: St) {
         let mut dark: Option<bool> = None;
         loop {
             std::thread::sleep(Duration::from_millis(1000));
-            if !ISLAND_SHOWN.load(Ordering::Relaxed) || MOVING.load(Ordering::Relaxed) {
+            // Only while the outline could matter: the island idle as the notch.
+            if !DARK_PROBE.load(Ordering::Relaxed) || !ISLAND_SHOWN.load(Ordering::Relaxed) || MOVING.load(Ordering::Relaxed) {
                 continue;
             }
             let Some(win) = app.get_webview_window("island") else { continue };
@@ -1312,6 +1321,12 @@ fn spawn_bg_probe(app: AppHandle, state: St) {
 
 /// The page asks when it loads (the answer may have come before it was listening).
 static DARK_AROUND: AtomicBool = AtomicBool::new(false);
+/// The page says when the island is idle as the notch (the only time the check matters).
+static DARK_PROBE: AtomicBool = AtomicBool::new(false);
+#[tauri::command]
+fn set_dark_probe(on: bool) {
+    DARK_PROBE.store(on, Ordering::Relaxed);
+}
 #[tauri::command]
 fn dark_around() -> bool {
     DARK_AROUND.load(Ordering::Relaxed)

@@ -884,6 +884,10 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   // otherwise be invisible. The rim fades out toward the screen edge there, so
   // there's no line along the top where island and screen meet.
   const [darkAround, setDarkAround] = useState(false);
+  // The app only looks at the screen around the island while it's idle as the notch.
+  useEffect(() => {
+    send("set_dark_probe", { on: mode === "idle" && idleStyle === "notch" && !tucked && dock === "top" });
+  }, [mode, idleStyle, tucked, dock]);
   useEffect(() => {
     call<boolean>("dark_around", undefined, false).then((v) => setDarkAround(!!v)).catch(() => {});
     return on<boolean>("island://dark-around", (v) => setDarkAround(!!v));
@@ -1075,9 +1079,12 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   // Ready Search or Ask's glass ahead of its first opening (see warmGlass).
   useEffect(() => {
     if (!settings.aiGlass) return;
-    const t = window.setTimeout(() => warmGlass(), 2500);
+    const t = window.setTimeout(() => {
+      warmGlass();
+      bridge.glassPrepare(AI_W * sizeScale);
+    }, 2500);
     return () => clearTimeout(t);
-  }, [settings.aiGlass]);
+  }, [settings.aiGlass, sizeScale]);
 
   // Paused while the island is being moved: capturing a moving area gives black frames.
   const glassOn = mode === "ai" && settings.aiGlass && !lifted;

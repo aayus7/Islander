@@ -63,6 +63,8 @@ export interface AppSettings {
   setupDone: boolean;
   /** Setup finished without a browser extension ("My browser isn't listed"). */
   setupNoBrowser: boolean;
+  /** Updated from before Setup existed: Setup opens on the extension step. */
+  setupUpgrade: boolean;
   /** "inter" = bundled Inter (default); "system" = SF Pro if installed, else Segoe UI. */
   font: "inter" | "system";
   /** Nearby sharing (LocalSend) in the Shelf. */
@@ -128,6 +130,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   extTips: [],
   setupDone: false,
   setupNoBrowser: false,
+  setupUpgrade: false,
   font: "inter",
   nearbySharing: true,
   nearbyName: "",

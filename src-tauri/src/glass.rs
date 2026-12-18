@@ -40,6 +40,40 @@ mod imp {
     static RUNNING: AtomicBool = AtomicBool::new(false);
     /// Area to capture, in logical px relative to the island window.
     static RECT: Mutex<(f64, f64, f64, f64)> = Mutex::new((0.0, 0.0, 0.0, 0.0));
+    /// Width of Search or Ask's panel (logical px), told ahead of its first opening so the
+    /// magnifier can be made at its final size before it's needed.
+    static PREP_W: Mutex<f64> = Mutex::new(0.0);
+
+    pub fn prepare(app: AppHandle, w: f64) {
+        *PREP_W.lock().unwrap() = w;
+        warm(app);
+    }
+
+    /// Make (or remake) the magnifier at exactly this size. It is never resized: resizing a
+    /// live magnifier crashed the app inside Windows (an access violation in magnification.dll
+    /// while it redrew), so a new size means a new magnifier. That happens once per panel
+    /// width, i.e. practically never after the first opening.
+    fn ensure_mag(mag: &mut Option<mag::Mag>, ok: &mut bool, island: Option<windows::Win32::Foundation::HWND>, shown: bool, want: (i32, i32)) {
+        if !*ok || want.0 < 4 || want.1 < 4 {
+            return;
+        }
+        if mag.as_ref().map_or(false, |m| m.size() == want) {
+            return;
+        }
+        *mag = None; // the old one (and its MagInitialize) is gone before the new one starts
+        *mag = island.and_then(|i| mag::Mag::new(i, want));
+        match mag {
+            None => {
+                *ok = false;
+                crate::log_line("glass: magnifier unavailable, using capture exclusion".into());
+            }
+            Some(m) => {
+                if shown {
+                    m.show_invisibly();
+                }
+            }
+        }
+    }
 
     const FPS: u64 = 24;
     /// Captured at half resolution: it's going to be blurred anyway.
@@ -69,10 +103,19 @@ mod imp {
     fn worker(app: AppHandle) {
         // The magnifier lives on this thread (its window must be used where it was made).
         let island = app.get_webview_window("island").and_then(|w| w.hwnd().ok()).map(|h| windows::Win32::Foundation::HWND(h.0 as _));
-        let mut mag = island.and_then(mag::Mag::new);
+        let mut mag: Option<mag::Mag> = None;
+        let mut mag_ok = island.is_some();
         let mut shown = false;
         loop {
             if !RUNNING.load(Ordering::SeqCst) {
+                // Ahead of the first opening: make the magnifier at the panel's size.
+                let pw = *PREP_W.lock().unwrap();
+                if pw > 0.0 && mag.is_none() && mag_ok {
+                    if let Some(scale) = app.get_webview_window("island").and_then(|w| w.scale_factor().ok()) {
+                        let s = (pw * scale).round() as i32;
+                        ensure_mag(&mut mag, &mut mag_ok, island, shown, (s, s));
+                    }
+                }
                 // Waiting for Search or Ask to open (checked often enough to start at once).
                 std::thread::sleep(Duration::from_millis(20));
                 continue;
@@ -88,7 +131,21 @@ mod imp {
             let mut trace = String::new();
             while RUNNING.load(Ordering::SeqCst) && GEN.load(Ordering::SeqCst) == gen {
                 let t0 = Instant::now();
-                let got = mag.as_ref().map(|m| capture_mag(&app, m));
+                // Same size as capture_mag grabs: as wide as the panel, and as tall as it is wide
+                // (the tallest it gets), so the size never changes while it's open.
+                if let Some((_, _, sw, sh)) = area(&app) {
+                    let _ = sh;
+                    ensure_mag(&mut mag, &mut mag_ok, island, shown, (sw, sw));
+                }
+                let got = match &mag {
+                    Some(m) => Some(capture_mag(&app, m)),
+                    None if mag_ok => {
+                        // No area yet (the panel is still being laid out): try again shortly.
+                        std::thread::sleep(Duration::from_millis(16));
+                        continue;
+                    }
+                    None => None,
+                };
                 let frame = match got {
                     Some(Some(f)) => {
                         if !said {
@@ -123,6 +180,7 @@ mod imp {
                         // Not working on this PC: fall back to hiding the island from capture.
                         crate::log_line(format!("glass: magnifier still gave no frame ({}), falling back to capture exclusion", mag::seen()));
                         mag = None;
+                        mag_ok = false;
                         said = true;
                         if let Some(win) = app.get_webview_window("island") {
                             crate::win::set_capture_excluded(&win, true);
@@ -202,7 +260,7 @@ mod imp {
         // Always grab the same size: the tallest the panel can get (it's as tall as it is wide),
         // then use only the rows the panel covers right now. Resizing the magnifier while the
         // answer panel grows crashed the whole app (0xc000041d) inside Windows' magnifier.
-        let (full, fw, gh) = m.grab(sx, sy, sw, sw.max(sh))?;
+        let (full, fw, gh) = m.grab(sx, sy, sw, sw)?;
         let fh = sh.min(gh).max(1);
         // Half size (2×2 average): it's going to be blurred anyway.
         let dw = (fw / 2).max(2);
@@ -239,7 +297,7 @@ mod imp {
             MagInitialize, MagSetImageScalingCallback, MagSetWindowFilterList, MagSetWindowSource, MagUninitialize, MAGIMAGEHEADER, MW_FILTERMODE_EXCLUDE, WC_MAGNIFIER,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, LWA_ALPHA, SET_WINDOW_POS_FLAGS, SW_HIDE, WINDOW_EX_STYLE,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW, SetLayeredWindowAttributes, SetWindowPos, ShowWindow, LWA_ALPHA, SW_HIDE, WINDOW_EX_STYLE,
             WNDCLASSEXW, WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP, WS_VISIBLE,
         };
 
@@ -297,7 +355,7 @@ mod imp {
         }
 
         impl Mag {
-            pub fn new(exclude: HWND) -> Option<Self> {
+            pub fn new(exclude: HWND, size: (i32, i32)) -> Option<Self> {
                 unsafe {
                     if !MagInitialize().as_bool() {
                         return None;
@@ -313,8 +371,8 @@ mod imp {
                     let _ = SetLayeredWindowAttributes(host, COLORREF(0), 255, LWA_ALPHA);
                     // One value that owns both windows: if anything below fails, dropping it
                     // cleans up once. (Building it twice destroyed the windows on return.)
-                    let mut me = Self { host, mag: HWND::default(), size: std::cell::Cell::new((-1, -1)) };
-                    me.mag = CreateWindowExW(WINDOW_EX_STYLE(0), WC_MAGNIFIER, w!("IslanderGlass"), WS_CHILD | WS_VISIBLE, 0, 0, 1, 1, Some(host), None, Some(inst.into()), None).ok()?;
+                    let mut me = Self { host, mag: HWND::default(), size: std::cell::Cell::new(size) };
+                    me.mag = CreateWindowExW(WINDOW_EX_STYLE(0), WC_MAGNIFIER, w!("IslanderGlass"), WS_CHILD | WS_VISIBLE, 0, 0, size.0, size.1, Some(host), None, Some(inst.into()), None).ok()?;
                     let mag = me.mag;
                     let _ = ShowWindow(host, SW_HIDE);
                     if !MagSetImageScalingCallback(mag, Some(on_frame)).as_bool() {
@@ -334,10 +392,10 @@ mod imp {
                     LAST.with(|l| *l.borrow_mut() = None);
                     WANT.with(|x| x.set((w.max(0) as usize, h.max(0) as usize)));
                     SEEN.with(|s| *s.borrow_mut() = "no callback".into());
-                    // Resizing the magnifier clears its picture, so only do it when the size changes.
+                    // Never resized (see ensure_mag): a different size needs a new magnifier.
                     if self.size.get() != (w, h) {
-                        self.size.set((w, h));
-                        let _ = SetWindowPos(self.mag, None, 0, 0, w, h, SET_WINDOW_POS_FLAGS(0));
+                        SEEN.with(|s| *s.borrow_mut() = "size changed".into());
+                        return None;
                     }
                     if !MagSetWindowSource(self.mag, RECT { left: x, top: y, right: x + w, bottom: y + h }).as_bool() {
                         SEEN.with(|s| *s.borrow_mut() = format!("MagSetWindowSource failed: {:?}", windows::core::Error::from_win32()));
@@ -345,6 +403,10 @@ mod imp {
                     }
                 }
                 LAST.with(|l| l.borrow_mut().take())
+            }
+
+            pub fn size(&self) -> (i32, i32) {
+                self.size.get()
             }
 
             /// Some Windows versions only render the magnifier while its window is shown:
@@ -438,6 +500,7 @@ mod imp {
     pub fn update(_x: f64, _y: f64, _w: f64, _h: f64) {}
     pub fn stop(_app: &AppHandle) {}
     pub fn warm(_app: AppHandle) {}
+    pub fn prepare(_app: AppHandle, _w: f64) {}
 }
 
-pub use imp::{start, stop, update, warm};
+pub use imp::{prepare, start, stop, update, warm};

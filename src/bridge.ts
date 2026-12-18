@@ -80,6 +80,8 @@ export interface Bridge {
   aiFocus(focused: boolean): void;
   /** Liquid glass: stream the screen behind `rect` (CSS px, window-relative). */
   glassStart(r: Rect): void;
+  /** Search or Ask's width (window px), so the glass can get ready before it first opens. */
+  glassPrepare(w: number): void;
   glassUpdate(r: Rect): void;
   glassStop(): void;
   onGlassFrame(cb: (dataUrl: string) => void): () => void;
@@ -162,6 +164,7 @@ const tauriBridge: Bridge = {
     invoke("ai_focus", { focused }).catch(console.error);
   },
   glassStart: (r) => void invoke("glass_start", { ...r }).catch(console.error),
+  glassPrepare: (w) => void invoke("glass_prepare", { w }).catch(console.error),
   glassUpdate: (r) => void invoke("glass_update", { ...r }).catch(console.error),
   glassStop: () => void invoke("glass_stop").catch(console.error),
   onGlassFrame: (cb) => wrapUnlisten(listen<string>("glass://frame", (e) => cb(e.payload))),
@@ -232,6 +235,7 @@ const mockBridge: Bridge = {
   },
   aiFocus: () => {},
   glassStart: () => {},
+  glassPrepare: () => {},
   glassUpdate: () => {},
   glassStop: () => {},
   onGlassFrame: () => () => {},

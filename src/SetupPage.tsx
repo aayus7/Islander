@@ -31,10 +31,22 @@ const order = (id: StepId) => STEPS.findIndex((s) => s.id === id);
 
 export function SetupPage() {
   const { settings: s, update } = useSettings();
-  const [step, setStep] = useState<StepId>("welcome");
+  // Updating from a version without Setup: straight to the extension (everything else is
+  // still there in the sidebar for anyone who wants the tour).
+  const [step, setStep] = useState<StepId>(() => (s.setupUpgrade ? "browser" : "welcome"));
   const [dir, setDir] = useState(1);
-  const [seen, setSeen] = useState<Set<StepId>>(() => new Set(["welcome"]));
+  const [seen, setSeen] = useState<Set<StepId>>(() => new Set(s.setupUpgrade ? STEPS.map((x) => x.id).filter((x) => x !== "done") : ["welcome"]));
   const [connected, setConnected] = useState<string[]>([]);
+  // Settings arrive a moment after the window opens: jump once they say it's an update.
+  const jumped = useRef(false);
+  useEffect(() => {
+    if (!s.setupUpgrade || jumped.current) return;
+    jumped.current = true;
+    if (step === "welcome") {
+      setSeen(new Set(STEPS.map((x) => x.id).filter((x) => x !== "done")));
+      setStep("browser");
+    }
+  }, [s.setupUpgrade]); // eslint-disable-line react-hooks/exhaustive-deps
   const [noBrowser, setNoBrowser] = useState(false);
 
   const go = (to: StepId) => {

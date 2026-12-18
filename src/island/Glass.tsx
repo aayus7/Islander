@@ -133,17 +133,18 @@ void main(){
 
   // Lensing: the glass is thicker toward its rim, so the picture there is pulled inward,
   // smoothly (a convex edge, no crease). Done on the blurred picture, so it can't streak.
-  float band = 44.0;
+  float band = 56.0;
   float t = clamp(1.0 + d / band, 0.0, 1.0);
   float bend = t * t * (3.0 - 2.0 * t);
   bend *= bend;
-  vec2 uv = px / uSize;
-  vec2 shift = -n * bend * 42.0 / uSize * uAmount;
+  // A thick clear pane magnifies a little: sample slightly toward the centre.
+  vec2 uv = 0.5 + (px / uSize - 0.5) * mix(1.0, 0.965, uAmount);
+  vec2 shift = -n * bend * 64.0 / uSize * uAmount;
 
   vec3 col;
   if (uHasTex > 0.5) {
     // A hair of dispersion right at the edge, as light splits in a real lens.
-    vec2 disp = n * bend * 4.0 / uSize * uAmount;
+    vec2 disp = n * bend * 6.0 / uSize * uAmount;
     vec3 blurred = vec3(tapB(uv + shift + disp).r, tapB(uv + shift).g, tapB(uv + shift - disp).b);
     vec3 sharp = texture(uSharp, clamp(uv, 0.001, 0.999)).rgb;
     col = mix(sharp, blurred, smoothstep(0.0, 0.6, uAmount));
@@ -169,11 +170,11 @@ void main(){
   float rim = smoothstep(1.8, 0.0, abs(d + 1.0));
   float facing = pow(max(dot(-n, L), 0.0), 1.5);
   float back = pow(max(dot(n, L), 0.0), 1.5);
-  col += rim * (0.10 + 0.55 * facing + 0.30 * back) * uAmount;
+  col += rim * (0.12 + 0.7 * facing + 0.4 * back) * uAmount;
   float lip = smoothstep(7.0, 0.0, -d) * (1.0 - smoothstep(0.0, 0.5, -d));
   col += lip * (0.06 + 0.10 * max(facing, back)) * uAmount;
   // The edge band, where the glass bends the picture, is a touch brighter (thicker glass).
-  col += bend * 0.04 * uAmount;
+  col += bend * 0.06 * uAmount;
 
   o = vec4(col, 1.0);
 }`;
@@ -208,7 +209,7 @@ function makeTex(gl: WebGL2RenderingContext) {
 /** The blur pyramid: one step at half the captured picture: a light blur, like iOS 26 glass. */
 const LEVELS = 1;
 /** How wide the blur is, as the Kawase tap offset (light, so shapes behind still read through the glass). */
-const BLUR_OFFSET = 0.9;
+const BLUR_OFFSET = 0.6;
 
 /* ---------- component ---------- */
 

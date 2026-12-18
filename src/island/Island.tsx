@@ -1330,8 +1330,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
                 height={h}
                 radius={r}
                 clearFrom={aiView === "search" ? AI_BAR_H : Math.max(72, aiH * 0.3)}
-                tintTop={aiView === "search" ? 0.5 : 0.94}
-                tintBottom={aiView === "search" ? 0.3 : 0.14}
+                tintTop={aiView === "search" ? 0.4 : 0.9}
+                tintBottom={aiView === "search" ? 0.18 : 0.06}
                 maxHeight={FRAME_H}
               />
             </motion.div>
@@ -1435,7 +1435,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
           ) : warmTab === "ai" ? (
             <div className="warm-panel" style={{ width: AI_W, height: AI_BAR_H, borderRadius: AI_BAR_H / 2 }}>
               {settings.aiGlass && (
-                <LiquidGlass width={AI_W} height={warmAiH} radius={warmAiR} clearFrom={AI_BAR_H} tintTop={0.5} tintBottom={0.3} maxHeight={FRAME_H} />
+                <LiquidGlass width={AI_W} height={warmAiH} radius={warmAiR} clearFrom={AI_BAR_H} tintTop={0.4} tintBottom={0.18} maxHeight={FRAME_H} />
               )}
               <AiPanel width={AI_W} active={false} onActivate={() => {}} onShape={() => {}} onClose={() => {}} />
             </div>

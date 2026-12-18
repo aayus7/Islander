@@ -77,6 +77,18 @@ impl Rect {
 struct HitRects {
     island: Rect,
     bubble: Option<Rect>,
+    /// The screen edge the island is docked on: the strip between the island and that
+    /// edge counts as the island too (push the mouse to the edge to open it).
+    edge: Edge,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Edge {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
 }
 
 struct AppState {
@@ -96,10 +108,16 @@ type St = Arc<AppState>;
 /// The frontend reports where the island (and the split bubble) are, in CSS px
 /// (already multiplied by the size scale).
 #[tauri::command]
-fn set_hit_rects(state: tauri::State<'_, St>, island: Rect, bubble: Option<Rect>) {
+fn set_hit_rects(state: tauri::State<'_, St>, island: Rect, bubble: Option<Rect>, edge: Option<String>) {
     let mut h = state.hit.lock().unwrap();
     h.island = island;
     h.bubble = bubble;
+    h.edge = match edge.as_deref() {
+        Some("bottom") => Edge::Bottom,
+        Some("left") => Edge::Left,
+        Some("right") => Edge::Right,
+        _ => Edge::Top,
+    };
 }
 
 #[tauri::command]
@@ -1462,18 +1480,30 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
             }
             let lx = (cursor.x - origin.x as f64) / scale;
             let ly = (cursor.y - origin.y as f64) / scale;
+            // The window's size in CSS px: it sits flush against the edge it's docked on.
+            let (ww, wh) = win.outer_size().map(|s| (s.width as f64 / scale, s.height as f64 / scale)).unwrap_or((0.0, 0.0));
             let held = state.hold.load(Ordering::Relaxed);
             let (on_island, on_bubble) = {
                 let h = state.hit.lock().unwrap();
                 let i = h.island;
                 // Hysteresis: once the island is open, the cursor has to move clearly away
                 // before it closes, so resting right on its edge can't make it flicker
-                // open/closed. The strip between the island and the top of the screen
-                // counts as the island too (push the mouse to the top edge to open it).
+                // open/closed. The strip between the island and the screen edge it's docked
+                // on counts as the island too (push the mouse to that edge to open it), but
+                // only that strip: never the rest of the window, which is click-through
+                // space (on a side edge the window runs far above and below the island).
                 let m = if hovering { HIT_MARGIN_OPEN } else { HIT_MARGIN };
-                let above = i.w > 0.0 && ly >= -1.0 && ly < i.y && lx >= i.x - m && lx <= i.x + i.w + m;
+                let across_x = lx >= i.x - m && lx <= i.x + i.w + m;
+                let across_y = ly >= i.y - m && ly <= i.y + i.h + m;
+                let to_edge = i.w > 0.0
+                    && match h.edge {
+                        Edge::Top => across_x && ly >= -1.0 && ly < i.y,
+                        Edge::Bottom => across_x && ly > i.y + i.h && ly <= wh + 1.0,
+                        Edge::Left => across_y && lx >= -1.0 && lx < i.x,
+                        Edge::Right => across_y && lx > i.x + i.w && lx <= ww + 1.0,
+                    };
                 (
-                    held || above || i.contains(lx, ly, m),
+                    held || to_edge || i.contains(lx, ly, m),
                     h.bubble.map_or(false, |b| b.contains(lx, ly, 2.0)),
                 )
             };

@@ -62,7 +62,7 @@ export interface Bridge {
   onAudio(cb: (levels: number[]) => void): () => void;
   mediaCommand(id: string, action: MediaAction): void;
   /** Tell the backend where the island is (CSS px, relative to the window). */
-  setHitRects(island: Rect, bubble: Rect | null): void;
+  setHitRects(island: Rect, bubble: Rect | null, edge?: string): void;
   /** While true, the island stays open and clickable even if the cursor leaves it (dragging). */
   setHold(hold: boolean): void;
 
@@ -142,8 +142,8 @@ const tauriBridge: Bridge = {
   mediaCommand(id, action) {
     invoke("media_command", { id, action }).catch(console.error);
   },
-  setHitRects(island, bubble) {
-    invoke("set_hit_rects", { island, bubble }).catch(console.error);
+  setHitRects(island, bubble, edge) {
+    invoke("set_hit_rects", { island, bubble, edge: edge ?? "top" }).catch(console.error);
   },
   setHold(hold) {
     invoke("set_hold", { hold }).catch(console.error);
@@ -202,8 +202,8 @@ const mockBridge: Bridge = {
   onAudio: (cb) => mock.subscribeAudio(cb),
   mediaCommand: (id, action) => mock.command(id, action),
   // Kept for the showcase stage, which hit-tests like the native side does.
-  setHitRects: (island, bubble) => {
-    (window as unknown as { __hitRects: unknown }).__hitRects = { island, bubble };
+  setHitRects: (island, bubble, edge) => {
+    (window as unknown as { __hitRects: unknown }).__hitRects = { island, bubble, edge: edge ?? "top" };
   },
   setHold: () => {},
   getSettings: () => Promise.resolve(mockSettings),

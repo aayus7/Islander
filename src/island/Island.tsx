@@ -1026,8 +1026,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         : along === "end"
           ? { x: (origin.x - GAP - BUBBLE) * s, y: origin.y * s, w: BUBBLE * s, h: BUBBLE * s }
           : { x: (origin.x + target.w + GAP) * s, y: origin.y * s, w: BUBBLE * s, h: BUBBLE * s };
-    bridge.setHitRects(island, bubble);
-  }, [target.w, target.h, split, side, along, sizeScale, attached, tucked, origin.x, origin.y, below, above, ghost, ghostHidden]);
+    bridge.setHitRects(island, bubble, dock);
+  }, [target.w, target.h, split, side, along, dock, sizeScale, attached, tucked, origin.x, origin.y, below, above, ghost, ghostHidden]);
 
   // One-time prompt per browser: media playing in a browser without the extension connected
   // → point to the store page (tab titles, live streams and downloads need it).

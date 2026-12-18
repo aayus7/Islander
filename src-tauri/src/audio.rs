@@ -134,7 +134,11 @@ mod imp {
                 0 => 120,
                 f => f.clamp(30, 120),
             } as u64;
-            std::thread::sleep(Duration::from_micros(1_000_000 / fps).min(FRAME));
+            // Silent for a moment (bars all down): look 30 times a second instead of up to 120,
+            // which is plenty to catch sound starting again (at most ~33 ms late) and lets the
+            // CPU sleep while nothing plays.
+            let pace = if zero_frames > 30 { Duration::from_millis(33) } else { Duration::from_micros(1_000_000 / fps).min(FRAME) };
+            std::thread::sleep(pace);
             if failed.load(Ordering::Relaxed) {
                 return Err("stream stopped".into());
             }

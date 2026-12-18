@@ -47,6 +47,16 @@ mod imp {
     pub fn prepare(app: AppHandle, w: f64) {
         *PREP_W.lock().unwrap() = w;
         warm(app);
+        wake();
+    }
+
+    /// The worker thread, so start/prepare can wake it at once: between opens it sleeps
+    /// instead of checking 50 times a second whether Search or Ask has opened.
+    static THREAD: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+    fn wake() {
+        if let Some(t) = THREAD.get() {
+            t.unpark();
+        }
     }
 
     /// Make (or remake) the magnifier at exactly this size. It is never resized: resizing a
@@ -84,6 +94,7 @@ mod imp {
         GEN.fetch_add(1, Ordering::SeqCst);
         RUNNING.store(true, Ordering::SeqCst);
         warm(app);
+        wake();
     }
 
     // One worker for the app's whole life. It owns the magnifier and pauses between opens.
@@ -106,6 +117,7 @@ mod imp {
         let mut mag: Option<mag::Mag> = None;
         let mut mag_ok = island.is_some();
         let mut shown = false;
+        let _ = THREAD.set(std::thread::current());
         loop {
             if !RUNNING.load(Ordering::SeqCst) {
                 // Ahead of the first opening: make the magnifier at the panel's size.
@@ -116,8 +128,9 @@ mod imp {
                         ensure_mag(&mut mag, &mut mag_ok, island, shown, (s, s));
                     }
                 }
-                // Waiting for Search or Ask to open (checked often enough to start at once).
-                std::thread::sleep(Duration::from_millis(20));
+                // Waiting for Search or Ask to open: start() wakes this at once (the timeout
+                // is only a safety net).
+                std::thread::park_timeout(Duration::from_millis(500));
                 continue;
             }
             let gen = GEN.load(Ordering::SeqCst);

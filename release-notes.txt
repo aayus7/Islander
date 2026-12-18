@@ -8,5 +8,13 @@ Search and Ask: new glass
 Notch on dark screens
 - The notch no longer disappears against a black or very dark background: a thin grey outline appears around it then, and goes away again on lighter backgrounds.
 
+Docked on the side or bottom
+- Hover now opens the island only when you're on it (or push into the screen edge beside it). On the right, left or bottom edge it used to open from far above it.
+- The island's outline is complete again on the left and right edges (its top was missing).
+
+Lighter in the background
+- Following the mouse no longer goes through the app's interface thread up to 60 times a second; it asks Windows directly.
+- The waveform and the Search/Ask glass sleep while there's nothing for them to do, instead of waking up 50–120 times a second.
+
 Screenshots
 - Screenshots taken with Islander's screenshot button no longer include the island.

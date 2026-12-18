@@ -1358,6 +1358,43 @@ fn dark_around() -> bool {
 
 /* ------------------------------------------------------------ hit testing */
 
+/// Cursor and island window position/size, in physical pixels.
+struct Geometry {
+    cx: f64,
+    cy: f64,
+    ox: i32,
+    oy: i32,
+    w: f64,
+    h: f64,
+}
+
+#[cfg(windows)]
+fn window_geometry(win: &WebviewWindow) -> Option<Geometry> {
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+    let h = win.hwnd().ok()?;
+    let hwnd = HWND(h.0 as _);
+    let (mut p, mut r) = (POINT::default(), RECT::default());
+    unsafe {
+        GetCursorPos(&mut p).ok()?;
+        GetWindowRect(hwnd, &mut r).ok()?;
+    }
+    Some(Geometry {
+        cx: p.x as f64,
+        cy: p.y as f64,
+        ox: r.left,
+        oy: r.top,
+        w: (r.right - r.left) as f64,
+        h: (r.bottom - r.top) as f64,
+    })
+}
+
+#[cfg(not(windows))]
+fn window_geometry(win: &WebviewWindow) -> Option<Geometry> {
+    let (c, o, z) = (win.cursor_position().ok()?, win.outer_position().ok()?, win.outer_size().ok()?);
+    Some(Geometry { cx: c.x, cy: c.y, ox: o.x, oy: o.y, w: z.width as f64, h: z.height as f64 })
+}
+
 /// A transparent window would normally swallow every click in its rectangle.
 /// This loop watches the cursor and only makes the window clickable while the
 /// cursor is over the island or the bubble. It also drives hover-to-expand
@@ -1381,6 +1418,8 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
         let mut nap = 16u64;
         let mut last_fs_check = Instant::now();
         let mut last_follow = Instant::now();
+        let mut scale = 1.0f64;
+        let mut scale_at: Option<Instant> = None;
         loop {
             std::thread::sleep(Duration::from_millis(nap));
             nap = 16;
@@ -1451,9 +1490,18 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
                 continue;
             }
             let Some(win) = app.get_webview_window("island") else { continue };
-            let (Ok(cursor), Ok(origin), Ok(scale)) = (win.cursor_position(), win.outer_position(), win.scale_factor()) else {
-                continue;
-            };
+            // Read straight from Windows: Tauri's own getters each make a round trip through
+            // the UI thread, and this runs up to 60 times a second. The display scale rarely
+            // changes, so it's only re-read twice a second.
+            let Some(g) = window_geometry(&win) else { continue };
+            if scale_at.map_or(true, |t| t.elapsed() >= Duration::from_millis(500)) {
+                scale_at = Some(Instant::now());
+                if let Ok(f) = win.scale_factor() {
+                    scale = f;
+                }
+            }
+            let cursor = PhysicalPosition::new(g.cx, g.cy);
+            let origin = PhysicalPosition::new(g.ox, g.oy);
 
             // Follow mouse: hop to the monitor under the cursor (twice a second, never mid-hover).
             if last_follow.elapsed() >= Duration::from_millis(500) && !interactive && !MOVING.load(Ordering::Relaxed) {
@@ -1482,7 +1530,7 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
             let lx = (cursor.x - origin.x as f64) / scale;
             let ly = (cursor.y - origin.y as f64) / scale;
             // The window's size in CSS px: it sits flush against the edge it's docked on.
-            let (ww, wh) = win.outer_size().map(|s| (s.width as f64 / scale, s.height as f64 / scale)).unwrap_or((0.0, 0.0));
+            let (ww, wh) = (g.w / scale, g.h / scale);
             let held = state.hold.load(Ordering::Relaxed);
             let (on_island, on_bubble) = {
                 let h = state.hit.lock().unwrap();

@@ -4,6 +4,7 @@
 // Islander out there updates itself.
 import { readFileSync, writeFileSync, readdirSync, copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 const v = pkg.version;
@@ -40,3 +41,15 @@ writeFileSync(
   ) + "\n",
 );
 console.log(`Update feed for ${v} written to release/latest.json`);
+
+// The new-release page on GitHub, already filled in (tag, title, notes): drag the three
+// files in and publish. Opened in the default browser; also saved next to the files.
+const link =
+  "https://github.com/aayus7/Islander/releases/new?" +
+  new URLSearchParams({ tag: `v${v}`, target: "main", title: `Islander ${v}`, body: notes }).toString();
+writeFileSync("release/release-link.txt", link + "\n");
+console.log(`Release page: release/release-link.txt`);
+if (process.platform === "win32") {
+  // No shell, so nothing in the link is read as a command-line variable.
+  spawn("explorer.exe", [link], { detached: true, stdio: "ignore" }).unref();
+}

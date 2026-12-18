@@ -32,8 +32,10 @@ copy /y "RELEASE-README.txt" "release\Read Me.txt" >nul
 
 echo.
 echo Done! The installer is in the "release" folder.
-echo To ship it as an update to everyone: tell Claude "publish the update",
-echo or upload everything in "release" to a new GitHub release named v^<version^>.
+echo.
+echo To ship it: GitHub's new-release page has opened, already filled in.
+echo Drag in the installer, its .sig and latest.json from "release", then Publish.
+echo (The link is also in release\release-link.txt.)
 explorer "%~dp0release"
 pause
 exit /b

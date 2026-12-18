@@ -112,7 +112,11 @@ def load_scene(name):
     mod = importlib.util.module_from_spec(spec)
     sys.path.insert(0, HERE)
     spec.loader.exec_module(mod)
-    return mod.SCENE
+    sc = mod.SCENE
+    # CLIP="x,y,w,h" overrides the scene's framing (e.g. to match screen recordings).
+    if os.environ.get("CLIP"):
+        sc.clip = tuple(int(v) for v in os.environ["CLIP"].split(","))
+    return sc
 
 
 async def record(name, fps=60, from_ms=0, to_ms=None, preview=False, out_dir=None):
@@ -201,4 +205,5 @@ if __name__ == "__main__":
     fps = int(a[a.index("--fps") + 1]) if "--fps" in a else 60
     fm = float(a[a.index("--from-ms") + 1]) if "--from-ms" in a else 0
     tm = float(a[a.index("--to-ms") + 1]) if "--to-ms" in a else None
-    asyncio.run(record(name, fps, fm, tm, "--preview" in a))
+    out = a[a.index("--out") + 1] if "--out" in a else None
+    asyncio.run(record(name, fps, fm, tm, "--preview" in a, out))

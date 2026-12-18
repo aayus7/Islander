@@ -2,8 +2,8 @@ from record import Timeline
 import json
 # Two at once: the music pill with a second activity budding off and melting back in, over
 # and over: a download, a screen recording, then a timer (close-up, DPR=2).
-ART = "/showcase/assets/gen/album_dropout.jpg"
-music = [{"id": "Spotify.exe", "app": "Spotify", "tracks": [{"title": "We Don't Care", "artist": "", "album": "", "duration": 239, "artwork": ART}], "position": 40}]
+ART = "/showcase/assets/gen/album_tide.jpg"  # original artwork
+music = [{"id": "Spotify.exe", "app": "Spotify", "tracks": [{"title": "Neon Tide", "artist": "Lumen", "album": "", "duration": 239, "artwork": ART}], "position": 40}]
 def dl(i):
     return "__stage.runDownload(%s)" % json.dumps({"id": f"d{i}", "name": "blender-4.3.2-windows-x64.msi", "total": 372_000_000, "ms": 30000, "browser": "MDM", "from": 0.32, "to": 0.95, "done": False})
 REC = "import('/src/lib/screenrec.ts').then(m=>m.showcaseRec(%s))"

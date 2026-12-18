@@ -8,6 +8,7 @@ const { bridge } = await import("../src/bridge");
 const { weatherStore } = await import("../src/lib/weather");
 const { pushBanner } = await import("../src/island/modules/Banners");
 const { todoStore } = await import("../src/island/modules/Notes");
+const { WIN_W } = await import("../src/island/Island");
 
 // Demo bus (created by lib/native on first use; make sure it exists now).
 const native = await import("../src/lib/native");
@@ -27,12 +28,12 @@ drawCursor();
 let hovering = false;
 type R = { x: number; y: number; w: number; h: number };
 function hitTest() {
-  // The island reports its shape in window coordinates (a 560 px wide window centred at the top).
+  // The island reports its shape in window coordinates (a WIN_W wide window centred at the top).
   const hr = (window as unknown as { __hitRects?: { island: R; bubble: R | null } }).__hitRects;
   if (!hr) return;
   const box = document.querySelector(".island")?.getBoundingClientRect();
   if (!box) return;
-  const left = box.left + box.width / 2 - 280;
+  const left = box.left + box.width / 2 - WIN_W / 2;
   const inR = (r: R | null) => !!r && cx >= left + r.x && cx <= left + r.x + r.w && cy >= r.y && cy <= r.y + r.h;
   const dock = document.querySelector(".dock")?.getBoundingClientRect();
   const onDock = !!dock && dock.width > 0 && cx >= dock.left && cx <= dock.right && cy >= dock.top && cy <= dock.bottom;

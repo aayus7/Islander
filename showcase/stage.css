@@ -1,5 +1,5 @@
 html, body { margin: 0; overflow: hidden; background: #05060a; }
-#desktop { position: fixed; inset: 0; background: url("./assets/wallpaper.jpg") center / cover no-repeat; }
+#desktop { position: fixed; inset: 0; background: url("./assets/wallpaper-forest.jpg") center / cover no-repeat; }
 .preview { background: none !important; }
 .preview::before, .panel { display: none !important; }
 #cursor {

@@ -211,8 +211,16 @@ pub struct Shot {
 /// Takes a full-screen shot (Win+PrintScreen) and waits for Windows to save it, so the
 /// island can say "Screenshot taken" with a preview. None if no new file showed up.
 #[tauri::command]
-pub async fn sys_screenshot() -> Option<Shot> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn sys_screenshot(app: tauri::AppHandle) -> Option<Shot> {
+    use tauri::Manager;
+    let island = app.get_webview_window("island");
+    // The island leaves itself out of the picture (the shot is of your screen, not of the
+    // button you pressed), and comes back as soon as Windows has saved it.
+    #[cfg(windows)]
+    if let Some(w) = &island {
+        crate::win::exclude_from_capture(w, crate::win::CAPTURE_SCREENSHOT, true);
+    }
+    let shot = tauri::async_runtime::spawn_blocking(|| {
         let dir = screenshots_dir();
         let started = std::time::SystemTime::now();
         screenshot();
@@ -243,7 +251,14 @@ pub async fn sys_screenshot() -> Option<Shot> {
     })
     .await
     .ok()
-    .flatten()
+    .flatten();
+    #[cfg(windows)]
+    if let Some(w) = &island {
+        crate::win::exclude_from_capture(w, crate::win::CAPTURE_SCREENSHOT, false);
+    }
+    #[cfg(not(windows))]
+    let _ = island;
+    shot
 }
 #[tauri::command]
 pub async fn launch(target: String) -> Result<(), String> {

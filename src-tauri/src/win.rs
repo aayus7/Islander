@@ -78,6 +78,7 @@ pub fn set_activatable(win: &tauri::WebviewWindow, activatable: bool) {
 /// Why the island is hidden from screen captures (several features can ask at once).
 pub const CAPTURE_GLASS: u8 = 1;
 pub const CAPTURE_RECORDING: u8 = 2;
+pub const CAPTURE_SCREENSHOT: u8 = 4;
 static CAPTURE_REASONS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Hide the island from screen captures while any reason asks for it.

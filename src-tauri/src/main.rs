@@ -1252,10 +1252,14 @@ fn spawn_bg_probe(app: AppHandle, state: St) {
             // The island on screen (physical px), and the ring around it we look at.
             let (ix, iy) = (origin.x + (i.x * scale).round() as i32, origin.y + (i.y * scale).round() as i32);
             let (iw, ih) = ((i.w * scale).round() as i32, (i.h * scale).round() as i32);
-            let gap = (36.0 * scale).round() as i32; // past the island's shadow
-            let band = (10.0 * scale).round().max(2.0) as i32;
-            let (bx, by) = (ix - gap - band, iy.max(origin.y));
-            let (bw, bh) = (iw + 2 * (gap + band), (iy - by) + ih);
+            // Idle as the notch, the island itself is only a tiny seed inside the drop drawn at
+            // the screen edge (66 px wide, 16 deep), so look beside the drop, not the seed.
+            let (cx, half) = (ix + iw / 2, (iw / 2).max((34.0 * scale).round() as i32));
+            let (ix, iw) = (cx - half, 2 * half);
+            let gap = (14.0 * scale).round() as i32; // a little way out, past any soft edge
+            let band = (12.0 * scale).round().max(2.0) as i32;
+            let (bx, by) = (ix - gap - band, iy.min(origin.y + (2.0 * scale) as i32).max(origin.y));
+            let (bw, bh) = (iw + 2 * (gap + band), ((iy - by) + ih).max((18.0 * scale).round() as i32));
             if bw <= 0 || bh <= 0 || bw > 4000 || bh > 2000 {
                 continue;
             }
@@ -1306,9 +1310,10 @@ fn spawn_bg_probe(app: AppHandle, state: St) {
                 sum / n as f64
             };
             // Hysteresis, so a wallpaper right at the edge doesn't make the outline blink.
+            // (Dark greys count too: a black drop is hard to see on anything below about #303030.)
             let now = match dark {
-                Some(true) => lum < 40.0,
-                _ => lum < 24.0,
+                Some(true) => lum < 56.0,
+                _ => lum < 40.0,
             };
             if dark != Some(now) {
                 dark = Some(now);

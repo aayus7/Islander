@@ -1231,7 +1231,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       {/* Gooey bridge layer: blurred + alpha-thresholded copy that only shows where shapes meet. */}
       {bubbleVisible && mode !== "expanded" && solid && <GooLayer w={w} h={h} cx={bubbleCx} cy={bubbleCy} scale={bubbleScale} fill={fill} />}
 
-      {attVisible && <Waterdrop att={att} fill={fill} />}
+      {attVisible && <Waterdrop att={att} fill={fill} outline={darkAround && attached} />}
 
 
       {/* Backdrop: a soft, blurred shadow behind the open island (like iOS dimming the
@@ -1596,7 +1596,7 @@ function GooLayer({ w, h, cx, cy, scale, fill }: { w: MotionValue<number>; h: Mo
  * tapers, and ends in a small rounded bottom. `att` 1 → full drop, 0 → gone
  * (it shrinks back up into the edge while the pill grows out underneath).
  */
-function Waterdrop({ att, fill }: { att: MotionValue<number>; fill: string }) {
+function Waterdrop({ att, fill, outline }: { att: MotionValue<number>; fill: string; outline: boolean }) {
   const W = 200;
   const d = useTransform(att, (raw) => {
     const a = Math.max(0, Math.min(1, raw));
@@ -1604,9 +1604,9 @@ function Waterdrop({ att, fill }: { att: MotionValue<number>; fill: string }) {
     const Y = (y: number) => (y * a).toFixed(3);
     const R = (x: number, y: number) => `${(c + x * a).toFixed(3)} ${Y(y)}`;
     const L = (x: number, y: number) => `${(c - x * a).toFixed(3)} ${Y(y)}`;
+    // The curved edge only (no line along the top, where the drop meets the screen edge).
     return [
-      `M ${L(33, 0)}`,
-      `L ${R(33, 0)}`,
+      `M ${R(33, 0)}`,
       // right shoulder → taper → rounded bottom
       `C ${R(25, 0)} ${R(20, 1.6)} ${R(18, 4.6)}`,
       `C ${R(16.2, 7.4)} ${R(10.5, 11.2)} ${R(7.6, 13.4)}`,
@@ -1615,12 +1615,32 @@ function Waterdrop({ att, fill }: { att: MotionValue<number>; fill: string }) {
       `C ${L(2.6, 16)} ${L(5.4, 15.1)} ${L(7.6, 13.4)}`,
       `C ${L(10.5, 11.2)} ${L(16.2, 7.4)} ${L(18, 4.6)}`,
       `C ${L(20, 1.6)} ${L(25, 0)} ${L(33, 0)}`,
-      "Z",
     ].join(" ");
   });
+  const filled = useTransform(d, (e) => `${e} Z`);
+  // On a near-black screen a black drop vanishes, so it gets a thin grey edge there (the
+  // app checks the screen beside it once a second). It fades in from the screen edge down,
+  // so no line runs along the top.
   return (
     <svg className="notch" width={W} height={40} style={{ marginLeft: -W / 2 }}>
-      <motion.path d={d} fill={fill} />
+      <defs>
+        <linearGradient id="drop-edge" x1="0" y1="0" x2="0" y2="16" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#fff" stopOpacity="0" />
+          <stop offset="0.3" stopColor="#fff" stopOpacity="0.34" />
+          <stop offset="1" stopColor="#fff" stopOpacity="0.34" />
+        </linearGradient>
+      </defs>
+      <motion.path d={filled} fill={fill} />
+      <motion.path
+        d={d}
+        fill="none"
+        stroke="url(#drop-edge)"
+        strokeWidth={1.4}
+        strokeLinecap="round"
+        initial={false}
+        animate={{ opacity: outline ? 1 : 0 }}
+        transition={{ duration: 0.3 }}
+      />
     </svg>
   );
 }

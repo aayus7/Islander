@@ -392,15 +392,22 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         if (dead || !ghostRef.current) return;
         setDir(1);
         setTab(t);
-        await frames(12);
-      }
-      for (const t of [...tabs].reverse()) {
-        if (dead || !ghostRef.current) return;
-        setDir(-1);
-        setTab(t);
-        await frames(6);
+        await frames(10);
       }
       if (dead || !ghostRef.current) return;
+      // The cover card too, in the real island at its real size (the island grows around
+      // it): open it, let it settle, and go back. Only if something is playing with a cover.
+      if (tabsRef.current.includes("media") && sessionRef.current?.artwork) {
+        setDir(-1);
+        setTab("media");
+        await frames(14);
+        if (dead || !ghostRef.current) return;
+        window.dispatchEvent(new CustomEvent("island:ghost-cover", { detail: "open" }));
+        await frames(50);
+        window.dispatchEvent(new CustomEvent("island:ghost-cover", { detail: "back" }));
+        await frames(36);
+        if (dead || !ghostRef.current) return;
+      }
       setTab(start);
       await frames(12);
       setGhost(false);
@@ -411,7 +418,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     const safety = window.setTimeout(() => {
       setGhost(false);
       setGhostHidden(false);
-    }, 9000);
+    }, 12000);
     return () => {
       dead = true;
       clearTimeout(safety);
@@ -424,6 +431,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       setGhost(false);
       setGhostHidden(false);
       if (ghostStart.current) setTab(ghostStart.current);
+      window.dispatchEvent(new CustomEvent("island:ghost-cover", { detail: "back" }));
     }
   }, [hover]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -580,6 +588,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   // Opening the island: Media if something is playing, otherwise straight to AI.
   const wasExpanded = useRef(false);
   const tabLock = useRef(0);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
   const tabsRef = useRef<Tab[]>([]);
   tabsRef.current = TABS;
   const tabRef = useRef(tab);

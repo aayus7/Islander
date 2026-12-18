@@ -174,6 +174,21 @@ export function MediaExpanded({
     }
     window.setTimeout(() => setReturning(false), 650);
   };
+  // The launch ghost run (Island.tsx) opens and closes the card once in the real island,
+  // unseen, so the first real tap on the cover runs warm.
+  useEffect(() => {
+    const onGhost = (e: Event) => {
+      const what = (e as CustomEvent<"open" | "back">).detail;
+      if (!session) return;
+      if (what === "open") open();
+      else {
+        measureText();
+        setBig(false);
+      }
+    };
+    window.addEventListener("island:ghost-cover", onGhost);
+    return () => window.removeEventListener("island:ghost-cover", onGhost);
+  }); // every render: always the current session and handlers
   // Warm-up: the card's first opening builds its layers (living background, glow, tilt),
   // blurs the art and decodes the big cover. Rehearse it once where nobody can see it.
   useEffect(() => {

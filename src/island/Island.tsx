@@ -879,7 +879,10 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         : mode === "compact" && primary === "download"
           ? "rgba(48, 209, 88, 0.55)"
           : "rgba(255, 255, 255, 0.17)";
-  const rimHidden = mode === "ai" || attached || tucked;
+  // Attached to the top edge (the notch look) it keeps its rim too: on a black wallpaper
+  // the island is otherwise invisible. The rim fades out toward the screen edge there, so
+  // there's no line along the top where island and screen meet.
+  const rimHidden = mode === "ai" || tucked;
 
   /* ---- notch attachment (1 = joined to the top edge, 0 = floating) ---- */
   const att = useMotionValue(attached ? 1 : 0);
@@ -1323,7 +1326,17 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         </AnimatePresence>
 
         {/* Rim: a stroke along the same outline as the clip (only its inner half shows). */}
-        <motion.svg className="island-rim" width={FRAME_W} height={FRAME_H} style={{ opacity: rimJoinFade }}>
+        <motion.svg
+          className="island-rim"
+          width={FRAME_W}
+          height={FRAME_H}
+          style={{
+            opacity: rimJoinFade,
+            ...(attached
+              ? { maskImage: `linear-gradient(to bottom, transparent ${TOP}px, #000 ${TOP + 14}px)`, WebkitMaskImage: `linear-gradient(to bottom, transparent ${TOP}px, #000 ${TOP + 14}px)` }
+              : null),
+          }}
+        >
           <motion.path
             d={rimPath}
             fill="none"

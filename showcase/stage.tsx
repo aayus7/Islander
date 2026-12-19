@@ -10,6 +10,50 @@ const { pushBanner } = await import("../src/island/modules/Banners");
 const { todoStore } = await import("../src/island/modules/Notes");
 const { WIN_W } = await import("../src/island/Island");
 // For scenes: these used to be imported by path, which only works on the dev server.
+// Search/Ask's glass, as in the app: the app captures the screen behind the panel at half
+// size, as JPEG (quality 72), ~30 times a second, and the glass refracts that. Here the
+// "screen" is the wallpaper, so the stage crops it the same way and feeds the same frames.
+(globalThis as { __stageGlass?: boolean }).__stageGlass = true;
+{
+  const wall = new Image();
+  wall.src = getComputedStyle(document.getElementById("desktop")!).backgroundImage.replace(/^url\("?|"?\)$/g, "");
+  const frameCbs = new Set<(url: string) => void>();
+  let rect: { x: number; y: number; w: number; h: number } | null = null;
+  let tick: number | undefined;
+  const cv = document.createElement("canvas");
+  const send = () => {
+    if (!rect || !wall.complete || !wall.naturalWidth) return;
+    // The island window is WIN_W wide, centred at the top of the screen.
+    const left = innerWidth / 2 - WIN_W / 2;
+    const sx = (left + rect.x) * (wall.naturalWidth / innerWidth);
+    const sy = rect.y * (wall.naturalHeight / innerHeight);
+    const sw = rect.w * (wall.naturalWidth / innerWidth);
+    const sh = rect.h * (wall.naturalHeight / innerHeight);
+    cv.width = Math.max(2, Math.round(rect.w / 2));
+    cv.height = Math.max(2, Math.round(rect.h / 2));
+    cv.getContext("2d")!.drawImage(wall, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    const url = cv.toDataURL("image/jpeg", 0.72);
+    frameCbs.forEach((f) => f(url));
+  };
+  const b = bridge as unknown as Record<string, unknown>;
+  b.glassStart = (r: typeof rect) => {
+    rect = r;
+    send();
+    clearInterval(tick);
+    tick = window.setInterval(send, 1000 / 30);
+  };
+  b.glassUpdate = (r: typeof rect) => {
+    rect = r;
+  };
+  b.glassStop = () => {
+    clearInterval(tick);
+    rect = null;
+  };
+  b.onGlassFrame = (f: (url: string) => void) => {
+    frameCbs.add(f);
+    return () => frameCbs.delete(f);
+  };
+}
 const timer = await import("../src/lib/timer");
 const screenrec = await import("../src/lib/screenrec");
 

@@ -17,6 +17,10 @@ import { appleSpring } from "../lib/springs";
 
 /* ---------- live frames from the backend ---------- */
 
+/** The real glass runs in the app, and on the showcase stage, which feeds it the wallpaper
+ *  behind the panel the same way the app feeds it the screen (see showcase/stage.tsx). */
+const live = () => bridge.isNative || (globalThis as { __stageGlass?: boolean }).__stageGlass === true;
+
 let latest: ImageBitmap | null = null;
 let version = 0;
 let listening = false;
@@ -233,7 +237,7 @@ interface Props {
  */
 let warmed = false;
 export function warmGlass() {
-  if (warmed || !bridge.isNative) return;
+  if (warmed || !live()) return;
   warmed = true;
   try {
     const cv = document.createElement("canvas");
@@ -255,7 +259,7 @@ export function LiquidGlass({ width, height, radius, clearFrom, maxHeight, tintT
   const canvas = useRef<HTMLCanvasElement>(null);
   const props = useRef({ width, clearFrom, tintTop, tintBottom });
   props.current = { width, clearFrom, tintTop, tintBottom };
-  const native = bridge.isNative;
+  const native = live();
   // The material comes in with the panel, the way iOS animates a material's blur rather
   // than popping it on: a critically damped spring, response 0.42 s.
   const amount = useMotionValue(0);

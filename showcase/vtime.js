@@ -86,7 +86,9 @@
         v.addEventListener("play", () => v.pause());
       }
       if (!(v.duration > 0)) continue;
-      let t = (now - vborn.get(v)) / 1000;
+      // Aim at the middle of the video frame, not its edge: a seek to exactly k/fps can
+      // round back to the previous frame, which froze every third frame of a 60 fps video.
+      let t = (now - vborn.get(v)) / 1000 + 0.004;
       t = v.loop ? t % v.duration : Math.min(t, v.duration - 0.001);
       if (Math.abs(v.currentTime - t) < 0.001) continue;
       waits.push(new Promise((r) => {

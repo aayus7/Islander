@@ -9,6 +9,9 @@ const { weatherStore } = await import("../src/lib/weather");
 const { pushBanner } = await import("../src/island/modules/Banners");
 const { todoStore } = await import("../src/island/modules/Notes");
 const { WIN_W } = await import("../src/island/Island");
+// For scenes: these used to be imported by path, which only works on the dev server.
+const timer = await import("../src/lib/timer");
+const screenrec = await import("../src/lib/screenrec");
 
 // Demo bus (created by lib/native on first use; make sure it exists now).
 const native = await import("../src/lib/native");
@@ -54,6 +57,8 @@ Object.assign(window, {
     emit: (e: string, p?: unknown) => bus.emit(e, p),
     handle: (c: string, f: (a?: Record<string, unknown>) => unknown) => bus.handle(c, f),
     settings: (patch: Record<string, unknown>) => bridge.updateSettings(patch),
+    timer,
+    screenrec,
     cursor(x: number, y: number, down?: boolean) {
       cx = x;
       cy = y;

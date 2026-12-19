@@ -43,21 +43,34 @@
   window.Date = VDate;
 
   const born = new WeakMap();
+  // Animations made with element.animate() (Motion runs fades, blurs and scales this way)
+  // are stamped with the virtual time they were made at. Reading their age from the browser
+  // doesn't work: Motion lines their start up with its own (virtual) clock, while the
+  // browser's timeline runs on real time, so they looked long finished at first sight and
+  // the tab-change fade/blur was skipped.
+  const realAnimate = Element.prototype.animate;
+  Element.prototype.animate = function (...args) {
+    const an = realAnimate.apply(this, args);
+    born.set(an, now);
+    try { an.pause(); } catch { /* fine */ }
+    return an;
+  };
   function syncAnimations() {
     for (const a of document.getAnimations()) {
       if (a.timeline !== document.timeline) continue; // scroll-driven: leave alone
       if (!born.has(a)) {
+        // CSS transitions and animations: they start when first seen.
         born.set(a, now - (a.currentTime || 0) / (a.playbackRate || 1));
-        if (a.playState === "running") a.pause();
       }
-      if (a.playState === "finished") continue;
       const local = (now - born.get(a)) * (a.playbackRate || 1);
       const end = a.effect ? a.effect.getComputedTiming().endTime : Infinity;
       if (Number.isFinite(end) && local >= end) {
-        try { a.finish(); } catch { /* infinite */ }
+        if (a.playState !== "finished") {
+          try { a.finish(); } catch { /* infinite */ }
+        }
       } else {
-        if (a.playState === "running") a.pause();
         a.currentTime = Math.max(0, local);
+        if (a.playState !== "paused") a.pause();
       }
     }
   }

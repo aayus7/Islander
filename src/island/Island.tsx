@@ -773,7 +773,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   slots.current = [...slots.current.filter((k) => want.includes(k)), ...want.filter((k) => !slots.current.includes(k))];
   const kind1 = slots.current[0] ?? null;
   const kind2 = slots.current[1] ?? null;
-  // On a side edge the bubbles sit under the slim pill instead of beside it.
+  // On a side edge the bubbles sit under and over the slim pill instead of beside it.
   const split = mode === "compact" && !!kind1 && !lifted;
   const split2 = split && !!kind2;
   const bubbleCount = split2 ? 2 : split ? 1 : 0;
@@ -992,16 +992,16 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   const { bp: bp2, visible: bubble2Visible } = useBud(split2, springs);
 
   // Bubble centres relative to the island's centre line. The first is to the right of the pill
-  // (below it on a side edge) and the second to its left. They grow out of the island as bp
-  // goes 0 → 1. In a corner there's only room on one side, toward the middle of the screen, so
-  // both go there: the second buds off from the first (likewise under the pill on a side edge).
+  // and the second to its left (on a side edge: below and above it). They grow out of the
+  // island as bp goes 0 → 1. In a corner there's only room on one side, toward the middle of
+  // the screen, so both go there and the second buds off from the first.
   const stackV = side;
   const bubbleSign = !side && along === "end" ? -1 : 1;
-  const inRow = side || along === "start" || along === "end";
+  const inRow = along === "start" || along === "end";
   const bubbleCx = useTransform(() => (stackV ? 0 : bubbleSign * (w.get() / 2 + GAP + BUBBLE / 2 - STEP * (1 - bp.get()))));
   const bubbleCy = useTransform(() => (stackV ? TOP + h.get() + GAP + BUBBLE / 2 - STEP * (1 - bp.get()) : TOP + BUBBLE / 2));
   const bubble2Cx = useTransform(() => (stackV ? 0 : inRow ? bubbleCx.get() + bubbleSign * STEP * bp2.get() : -(w.get() / 2 + GAP + BUBBLE / 2 - STEP * (1 - bp2.get()))));
-  const bubble2Cy = useTransform(() => (stackV ? bubbleCy.get() + STEP * bp2.get() : TOP + BUBBLE / 2));
+  const bubble2Cy = useTransform(() => (!stackV ? TOP + BUBBLE / 2 : inRow ? bubbleCy.get() + STEP * bp2.get() : TOP - GAP - BUBBLE / 2 + STEP * (1 - bp2.get())));
   const bubbleScale = useTransform(bp, BUD_SCALE[0], BUD_SCALE[1]);
   const bubble2Scale = useTransform(bp2, BUD_SCALE[0], BUD_SCALE[1]);
   // While island and bubble are one joined shape, the island's hairline would draw a seam
@@ -1020,11 +1020,11 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       : attached
       ? { x: (cx - DROP_W / 2) * s, y: 0, w: DROP_W * s, h: DROP_D * s }
       : { x: origin.x * s, y: (origin.y - above) * s, w: target.w * s, h: (target.h + dockSpace) * s };
-    // (n = 0: the first bubble, 1: the second one when they stand in a row, -1: the left one.)
+    // (n = 0: the first bubble, 1: the second one when they stand in a row, -1: the left/top one.)
     const spot = (n: number) => {
       const step = GAP + n * STEP;
       const [x, y] = side
-        ? [origin.x + (target.w - BUBBLE) / 2, origin.y + target.h + step]
+        ? [origin.x + (target.w - BUBBLE) / 2, n < 0 ? origin.y - GAP - BUBBLE : origin.y + target.h + step]
         : along === "end" || n < 0
           ? [origin.x - (n < 0 ? GAP : step) - BUBBLE, origin.y]
           : [origin.x + target.w + step, origin.y];

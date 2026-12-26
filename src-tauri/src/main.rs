@@ -77,6 +77,8 @@ impl Rect {
 struct HitRects {
     island: Rect,
     bubble: Option<Rect>,
+    /// The second one, when two activities run beside the island.
+    bubble2: Option<Rect>,
     /// The screen edge the island is docked on: the strip between the island and that
     /// edge counts as the island too (push the mouse to the edge to open it).
     edge: Edge,
@@ -108,10 +110,11 @@ type St = Arc<AppState>;
 /// The frontend reports where the island (and the split bubble) are, in CSS px
 /// (already multiplied by the size scale).
 #[tauri::command]
-fn set_hit_rects(state: tauri::State<'_, St>, island: Rect, bubble: Option<Rect>, edge: Option<String>) {
+fn set_hit_rects(state: tauri::State<'_, St>, island: Rect, bubble: Option<Rect>, bubble2: Option<Rect>, edge: Option<String>) {
     let mut h = state.hit.lock().unwrap();
     h.island = island;
     h.bubble = bubble;
+    h.bubble2 = bubble2;
     h.edge = match edge.as_deref() {
         Some("bottom") => Edge::Bottom,
         Some("left") => Edge::Left,
@@ -527,6 +530,7 @@ fn main() {
                 hit: Mutex::new(HitRects {
                     island: Rect { x: (WIN_W - 126.0) / 2.0, y: 8.0, w: 126.0, h: 37.0 },
                     bubble: None,
+                    bubble2: None,
                     edge: Edge::Top,
                 }),
                 store: Store::load(path),
@@ -1553,7 +1557,7 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
                     };
                 (
                     held || to_edge || i.contains(lx, ly, m),
-                    h.bubble.map_or(false, |b| b.contains(lx, ly, 2.0)),
+                    [h.bubble, h.bubble2].iter().flatten().any(|b| b.contains(lx, ly, 2.0)),
                 )
             };
 
@@ -1575,7 +1579,7 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
                 let i = h.island;
                 let dx = if lx < i.x { i.x - lx } else if lx > i.x + i.w { lx - (i.x + i.w) } else { 0.0 };
                 let dy = if ly < i.y { i.y - ly } else if ly > i.y + i.h { ly - (i.y + i.h) } else { 0.0 };
-                let far = i.w > 0.0 && dx.max(dy) > 160.0 && h.bubble.is_none();
+                let far = i.w > 0.0 && dx.max(dy) > 160.0 && h.bubble.is_none() && h.bubble2.is_none();
                 if far && !hovering && !interactive && !held && !MOVING.load(Ordering::Relaxed) {
                     nap = 40;
                 }

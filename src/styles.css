@@ -57,6 +57,7 @@ button { font: inherit; color: inherit; }
   z-index: 0;
 }
 .island { z-index: 1; }
+.bubble-in { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 .bubble-rim { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; }
 
 .goo { position: absolute; top: 0; left: 50%; pointer-events: none; overflow: visible; }

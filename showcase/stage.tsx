@@ -76,7 +76,7 @@ let hovering = false;
 type R = { x: number; y: number; w: number; h: number };
 function hitTest() {
   // The island reports its shape in window coordinates (a WIN_W wide window centred at the top).
-  const hr = (window as unknown as { __hitRects?: { island: R; bubble: R | null } }).__hitRects;
+  const hr = (window as unknown as { __hitRects?: { island: R; bubble: R | null; bubble2: R | null } }).__hitRects;
   if (!hr) return;
   const box = document.querySelector(".island")?.getBoundingClientRect();
   if (!box) return;
@@ -84,7 +84,7 @@ function hitTest() {
   const inR = (r: R | null) => !!r && cx >= left + r.x && cx <= left + r.x + r.w && cy >= r.y && cy <= r.y + r.h;
   const dock = document.querySelector(".dock")?.getBoundingClientRect();
   const onDock = !!dock && dock.width > 0 && cx >= dock.left && cx <= dock.right && cy >= dock.top && cy <= dock.bottom;
-  const inside = inR(hr.island) || inR(hr.bubble) || onDock;
+  const inside = inR(hr.island) || inR(hr.bubble) || inR(hr.bubble2) || onDock;
   if (inside !== hovering) {
     hovering = inside;
     bus.emit("island://hover", inside);

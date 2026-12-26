@@ -4,6 +4,7 @@ import { getSvgPath } from "figma-squircle";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { bridge, type MediaAction, type MediaSession } from "../bridge";
 import { useSettings } from "../lib/settings";
+import type { SpringSet } from "../lib/springs";
 import { ALL_MODULES, islandColor } from "../settings-types";
 import { MediaCompact, MediaExpanded, MediaMinimal } from "./content";
 import type { ModuleId } from "../settings-types";
@@ -42,6 +43,8 @@ import { clearGlassFrames, LiquidGlass, warmGlass } from "./Glass";
 export const TOP = 8; // gap from top of the screen
 const BUBBLE = 37; // second-activity bubble diameter
 const GAP = 10; // gap between island and bubble once separated
+const STEP = GAP + BUBBLE; // from one bubble to the next
+type BubbleKind = "media" | "clock" | "download" | "rec";
 const SMOOTHING = 0.6; // iOS "continuous corner" smoothing
 
 // The island is drawn inside a FIXED, integer-positioned frame. Only the clip-path
@@ -754,29 +757,27 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     return () => offs.forEach((f) => f());
   }, []);
 
-  /* ---- second activity → split bubble ---- */
+  /* ---- other live activities → up to two side bubbles ---- */
   const otherMedia = sessions.find((s) => s.playing && s.id !== session?.id) ?? null;
-  // Second live activity → the split bubble: a timer next to music, or a second player.
-  const bubbleKind: "media" | "clock" | "download" | "rec" | null =
-    primary === "media" && recBubble
-      ? "rec"
-      : primary === "media" && timerLive
-      ? "clock"
-      : primary !== "download" && downloading
-        ? "download"
-        : otherMedia
-          ? "media"
-          : null;
-  const other = bubbleKind === "media" ? otherMedia : null;
-  // While the bubble melts back in, keep showing what it showed (fading), not nothing.
-  const lastBubbleKind = useRef(bubbleKind);
-  if (bubbleKind) lastBubbleKind.current = bubbleKind;
-  const shownKind = bubbleKind ?? lastBubbleKind.current;
-  // On a side edge the bubble sits under the slim pill instead of beside it.
-  const split = mode === "compact" && !!bubbleKind && !lifted;
+  // Everything live that the island itself isn't showing, most important first.
+  const waiting: BubbleKind[] = [];
+  if (recBubble) waiting.push("rec");
+  if (timerLive && primary !== "clock") waiting.push("clock");
+  if (downloading && primary !== "download") waiting.push("download");
+  if (otherMedia) waiting.push("media");
+  // The first bubble goes on the right, the second on the left. Whatever is already out keeps
+  // its place when another one joins (starting a recording doesn't move the timer), and when
+  // the right one ends the left one takes over its spot.
+  const slots = useRef<BubbleKind[]>([]);
+  const want = waiting.slice(0, 2);
+  slots.current = [...slots.current.filter((k) => want.includes(k)), ...want.filter((k) => !slots.current.includes(k))];
+  const kind1 = slots.current[0] ?? null;
+  const kind2 = slots.current[1] ?? null;
+  // On a side edge the bubbles sit under the slim pill instead of beside it.
+  const split = mode === "compact" && !!kind1 && !lifted;
+  const split2 = split && !!kind2;
+  const bubbleCount = split2 ? 2 : split ? 1 : 0;
   const dockOn = (expanded || aiSticky) && TABS.length > 1;
-  const lastOther = useRef(other);
-  if (other) lastOther.current = other;
 
   /* ---- shape springs ---- */
   // The waterdrop notch only exists on the top edge; elsewhere the idle island is a pill.
@@ -918,8 +919,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   }, [attached]);
   const dockTop = useTransform(h, (v) => (dock === "bottom" ? TOP - DOCK_GAP - DOCK_H : TOP + v + DOCK_GAP));
   const dockSpace = dockOn ? DOCK_GAP + DOCK_H : 0;
-  // At the bottom end of a side edge, leave room for the bubble under the pill.
-  const below = dock === "bottom" ? 0 : dockSpace || (side && split && along === "end" ? GAP + BUBBLE : 0);
+  // At the bottom end of a side edge, leave room for the bubbles under the pill.
+  const below = dock === "bottom" ? 0 : dockSpace || (side && along === "end" ? STEP * bubbleCount : 0);
   const above = dock === "bottom" ? dockSpace : 0;
 
   /* ---- where the island sits in its window (follows the shape as it morphs) ---- */
@@ -987,58 +988,52 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   );
 
   /* ---- bubble progress (0 = merged into island, 1 = fully separated) ---- */
-  const bp = useMotionValue(split ? 1 : 0);
-  useEffect(() => {
-    animate(bp, split ? 1 : 0, split ? springs.bubble : { ...springs.collapse, restDelta: 0.001 });
-  }, [split, springs, bp]);
-  const [bubbleVisible, setBubbleVisible] = useState(split);
-  useMotionValueEvent(bp, "change", (v) => setBubbleVisible(v > 0.004));
-  useEffect(() => {
-    if (split) setBubbleVisible(true);
-  }, [split]);
+  const { bp, visible: bubbleVisible } = useBud(split, springs);
+  const { bp: bp2, visible: bubble2Visible } = useBud(split2, springs);
 
-  // Bubble centre relative to the island's centre line (top/bottom: to the right of the
-  // pill; side edges: below it). It grows out of the island as bp goes 0 → 1.
-  // In the right-hand corner of the top/bottom edge it buds off to the left instead, toward
-  // the screen rather than off its edge.
+  // Bubble centres relative to the island's centre line. The first is to the right of the pill
+  // (below it on a side edge) and the second to its left. They grow out of the island as bp
+  // goes 0 → 1. In a corner there's only room on one side, toward the middle of the screen, so
+  // both go there: the second buds off from the first (likewise under the pill on a side edge).
   const stackV = side;
   const bubbleSign = !side && along === "end" ? -1 : 1;
-  const bubbleCx = useTransform(() => (stackV ? 0 : bubbleSign * (w.get() / 2 + GAP + BUBBLE / 2 - (GAP + BUBBLE) * (1 - bp.get()))));
-  const bubbleCy = useTransform(() => (stackV ? TOP + h.get() + GAP + BUBBLE / 2 - (GAP + BUBBLE) * (1 - bp.get()) : TOP + BUBBLE / 2));
-  const bubbleX = useTransform(bubbleCx, (cx) => cx - BUBBLE / 2);
-  const bubbleY = useTransform(bubbleCy, (cy) => cy - BUBBLE / 2);
-  const bubbleScale = useTransform(bp, [0, 0.6, 1], [0.55, 0.92, 1]);
-  // What's inside arrives only once it has pulled free (and leaves first when it melts back):
-  // a fade with a little scale and blur, so it resolves instead of popping. The coloured
-  // ring likewise appears only once it's its own shape, never as a circle over the island.
-  const bubbleContentOpacity = useTransform(bp, [0.55, 0.95], [0, 1]);
-  const bubbleContentScale = useTransform(bp, [0.5, 1], [0.6, 1]);
-  const bubbleContentBlur = useTransform(bp, [0.5, 0.95], [6, 0], { clamp: true });
-  const bubbleContentFilter = useTransform(bubbleContentBlur, (b) => (b > 0.05 ? `blur(${b.toFixed(2)}px)` : "none"));
-  const bubbleRimOpacity = useTransform(bp, [0.72, 1], [0, 1]);
+  const inRow = side || along === "start" || along === "end";
+  const bubbleCx = useTransform(() => (stackV ? 0 : bubbleSign * (w.get() / 2 + GAP + BUBBLE / 2 - STEP * (1 - bp.get()))));
+  const bubbleCy = useTransform(() => (stackV ? TOP + h.get() + GAP + BUBBLE / 2 - STEP * (1 - bp.get()) : TOP + BUBBLE / 2));
+  const bubble2Cx = useTransform(() => (stackV ? 0 : inRow ? bubbleCx.get() + bubbleSign * STEP * bp2.get() : -(w.get() / 2 + GAP + BUBBLE / 2 - STEP * (1 - bp2.get()))));
+  const bubble2Cy = useTransform(() => (stackV ? bubbleCy.get() + STEP * bp2.get() : TOP + BUBBLE / 2));
+  const bubbleScale = useTransform(bp, BUD_SCALE[0], BUD_SCALE[1]);
+  const bubble2Scale = useTransform(bp2, BUD_SCALE[0], BUD_SCALE[1]);
   // While island and bubble are one joined shape, the island's hairline would draw a seam
   // across the join: it steps aside for that moment and comes back once they're apart.
-  const rimJoinFade = useTransform(bp, [0, 0.06, 0.82, 1], [1, 0, 0, 1]);
+  const joinFade = (v: number) => (v <= 0 || v >= 1 ? 1 : v < 0.06 ? 1 - v / 0.06 : v < 0.82 ? 0 : (v - 0.82) / 0.18);
+  const rimJoinFade = useTransform(() => Math.min(joinFade(bp.get()), inRow ? 1 : joinFade(bp2.get())));
 
   /* ---- tell the backend where we are (for click-through + hover) ---- */
   useEffect(() => {
     if (ghostRef.current) return; // the invisible warm-up opening: nothing to hover or click
     const s = sizeScale;
     const cx = origin.x + target.w / 2;
+    // (The tab dock counts as the island; bubbles under a side pill don't, they're clicked.)
     const island = tucked
       ? { x: (cx - 110) * s, y: 0, w: 220 * s, h: 3 } // a thin strip at the very top edge
       : attached
       ? { x: (cx - DROP_W / 2) * s, y: 0, w: DROP_W * s, h: DROP_D * s }
-      : { x: origin.x * s, y: (origin.y - above) * s, w: target.w * s, h: (target.h + below + above) * s };
-    const bubble = !split
-      ? null
-      : side
-        ? { x: (origin.x + (target.w - BUBBLE) / 2) * s, y: (origin.y + target.h + GAP) * s, w: BUBBLE * s, h: BUBBLE * s }
-        : along === "end"
-          ? { x: (origin.x - GAP - BUBBLE) * s, y: origin.y * s, w: BUBBLE * s, h: BUBBLE * s }
-          : { x: (origin.x + target.w + GAP) * s, y: origin.y * s, w: BUBBLE * s, h: BUBBLE * s };
-    bridge.setHitRects(island, bubble, dock);
-  }, [target.w, target.h, split, side, along, dock, sizeScale, attached, tucked, origin.x, origin.y, below, above, ghost, ghostHidden]);
+      : { x: origin.x * s, y: (origin.y - above) * s, w: target.w * s, h: (target.h + dockSpace) * s };
+    // (n = 0: the first bubble, 1: the second one when they stand in a row, -1: the left one.)
+    const spot = (n: number) => {
+      const step = GAP + n * STEP;
+      const [x, y] = side
+        ? [origin.x + (target.w - BUBBLE) / 2, origin.y + target.h + step]
+        : along === "end" || n < 0
+          ? [origin.x - (n < 0 ? GAP : step) - BUBBLE, origin.y]
+          : [origin.x + target.w + step, origin.y];
+      return { x: x * s, y: y * s, w: BUBBLE * s, h: BUBBLE * s };
+    };
+    const bubble = split ? spot(0) : null;
+    const bubble2 = split2 ? spot(inRow ? 1 : -1) : null;
+    bridge.setHitRects(island, bubble, dock, bubble2);
+  }, [target.w, target.h, split, split2, inRow, side, along, dock, sizeScale, attached, tucked, origin.x, origin.y, dockSpace, above, ghost, ghostHidden]);
 
   // One-time prompt per browser: media playing in a browser without the extension connected
   // → point to the store page (tab titles, live streams and downloads need it).
@@ -1227,7 +1222,16 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     }),
   };
 
-  const bubbleSession = other ?? lastOther.current;
+  const openBubble = (kind: BubbleKind) => {
+    if (kind === "media") {
+      if (otherMedia) onSelect(otherMedia.id);
+    } else if (kind === "rec") {
+      setRecCard(true);
+      setClickOpen(true);
+      setHover(true);
+    } else window.dispatchEvent(new CustomEvent("island:goto", { detail: kind === "clock" ? "clock" : "downloads" }));
+  };
+  const bubbleProps = { session: otherMedia, downloads, clock: clockState, fill, onOpen: openBubble };
 
   return (
     <div
@@ -1240,7 +1244,9 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       {/* Everything moves together to the edge the island is docked on. */}
       <motion.div className="stage-shift" style={{ x: shiftX, y: shiftY }}>
       {/* Gooey bridge layer: blurred + alpha-thresholded copy that only shows where shapes meet. */}
-      {bubbleVisible && mode !== "expanded" && solid && <GooLayer w={w} h={h} cx={bubbleCx} cy={bubbleCy} scale={bubbleScale} fill={fill} />}
+      {(bubbleVisible || bubble2Visible) && mode !== "expanded" && solid && (
+        <GooLayer w={w} h={h} fill={fill} cx={bubbleCx} cy={bubbleCy} scale={bubbleScale} cx2={bubble2Cx} cy2={bubble2Cy} scale2={bubble2Scale} />
+      )}
 
       {attVisible && <Waterdrop att={att} fill={fill} outline={darkAround && attached} />}
 
@@ -1513,61 +1519,12 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         )}
       </AnimatePresence>
 
-      {bubbleVisible && (bubbleSession || shownKind === "clock" || shownKind === "download" || shownKind === "rec") && (
-        <motion.div
-          className="bubble"
-          style={{ x: bubbleX, y: bubbleY, scale: bubbleScale, top: 0, width: BUBBLE, height: BUBBLE, background: fill }}
-          whileTap={{ scale: 0.9 }}
-          onClick={() => {
-            if (other) onSelect(other.id);
-            else if (bubbleKind === "clock") window.dispatchEvent(new CustomEvent("island:goto", { detail: "clock" }));
-            else if (bubbleKind === "download") window.dispatchEvent(new CustomEvent("island:goto", { detail: "downloads" }));
-            else if (bubbleKind === "rec") {
-              setRecCard(true);
-              setClickOpen(true);
-              setHover(true);
-            }
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            bridge.showContextMenu();
-          }}
-        >
-          <motion.span
-            className="bubble-rim"
-            style={{ opacity: bubbleRimOpacity }}
-            initial={false}
-            animate={{
-              boxShadow: `inset 0 0 0 1.4px ${
-                shownKind === "clock"
-                  ? clockState.kind === "stopwatch"
-                    ? "rgba(255, 214, 10, 0.55)"
-                    : "rgba(255, 159, 10, 0.55)"
-                  : shownKind === "download"
-                    ? "rgba(48, 209, 88, 0.55)"
-                    : shownKind === "rec"
-                    ? "rgba(255, 59, 48, 0.6)"
-                    : "rgba(255, 255, 255, 0.17)"
-              }`,
-            }}
-            transition={{ duration: 0.45 }}
-          />
-          <motion.div style={{ opacity: bubbleContentOpacity, scale: bubbleContentScale, filter: bubbleContentFilter }}>
-            {shownKind === "clock" ? (
-              <ClockMinimal />
-            ) : shownKind === "rec" ? (
-              <RecMinimal />
-            ) : shownKind === "download" ? (
-              <DownloadMinimal active={downloads} />
-            ) : (
-              bubbleSession && <MediaMinimal session={bubbleSession} />
-            )}
-          </motion.div>
-        </motion.div>
-      )}
+      {/* The second first in the markup: in a row it comes out from behind the first. */}
+      {bubble2Visible && <SideBubble key="second" kind={kind2} bp={bp2} cx={bubble2Cx} cy={bubble2Cy} scale={bubble2Scale} {...bubbleProps} />}
+      {bubbleVisible && <SideBubble key="first" kind={kind1} bp={bp} cx={bubbleCx} cy={bubbleCy} scale={bubbleScale} {...bubbleProps} />}
 
       {/* Camera/mic dot: in the middle of the idle island, beside it otherwise. */}
-      {settings.privacyDots && !side && <PrivacyDots islandW={w} islandH={h} split={split} flip={along === "end"} centered={mode === "idle" && !tucked} attached={attached} />}
+      {settings.privacyDots && !side && <PrivacyDots islandW={w} islandH={h} bubbles={inRow ? bubbleCount : Math.min(bubbleCount, 1)} flip={along === "end"} centered={mode === "idle" && !tucked} attached={attached} />}
       </motion.div>
     </div>
   );
@@ -1575,12 +1532,102 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
 
 /* ---------------- Goo ---------------- */
 
-function GooLayer({ w, h, cx, cy, scale, fill }: { w: MotionValue<number>; h: MotionValue<number>; cx: MotionValue<number>; cy: MotionValue<number>; scale: MotionValue<number>; fill: string }) {
+const BUD_SCALE: [number[], number[]] = [[0, 0.6, 1], [0.55, 0.92, 1]];
+
+/** A bubble's progress out of the island (0 = merged, 1 = its own shape). */
+function useBud(on: boolean, springs: SpringSet) {
+  const bp = useMotionValue(on ? 1 : 0);
+  useEffect(() => {
+    animate(bp, on ? 1 : 0, on ? springs.bubble : { ...springs.collapse, restDelta: 0.001 });
+  }, [on, springs, bp]);
+  const [visible, setVisible] = useState(on);
+  useMotionValueEvent(bp, "change", (v) => setVisible(v > 0.004));
+  useEffect(() => {
+    if (on) setVisible(true);
+  }, [on]);
+  return { bp, visible };
+}
+
+/** One live activity beside the island: a timer, a recording, downloads or another player. */
+function SideBubble({ kind, bp, cx, cy, scale, session, downloads, clock, fill, onOpen }: {
+  kind: BubbleKind | null;
+  bp: MotionValue<number>;
+  cx: MotionValue<number>;
+  cy: MotionValue<number>;
+  scale: MotionValue<number>;
+  session: MediaSession | null;
+  downloads: React.ComponentProps<typeof DownloadMinimal>["active"];
+  clock: { kind: string };
+  fill: string;
+  onOpen(kind: BubbleKind): void;
+}) {
+  // While it melts back in, keep showing what it showed (fading), not nothing.
+  const last = useRef(kind);
+  if (kind) last.current = kind;
+  const shown = kind ?? last.current;
+  const lastSession = useRef(session);
+  if (session) lastSession.current = session;
+  const player = session ?? lastSession.current;
+
+  const x = useTransform(cx, (v) => v - BUBBLE / 2);
+  const y = useTransform(cy, (v) => v - BUBBLE / 2);
+  // What's inside arrives only once it has pulled free (and leaves first when it melts back):
+  // a fade with a little scale and blur, so it resolves instead of popping. The coloured
+  // ring likewise appears only once it's its own shape, never as a circle over the island.
+  const opacity = useTransform(bp, [0.55, 0.95], [0, 1]);
+  const inner = useTransform(bp, [0.5, 1], [0.6, 1]);
+  const blur = useTransform(bp, [0.5, 0.95], [6, 0], { clamp: true });
+  const filter = useTransform(blur, (b) => (b > 0.05 ? `blur(${b.toFixed(2)}px)` : "none"));
+  const rim = useTransform(bp, [0.72, 1], [0, 1]);
+  const ring =
+    shown === "clock"
+      ? clock.kind === "stopwatch"
+        ? "rgba(255, 214, 10, 0.55)"
+        : "rgba(255, 159, 10, 0.55)"
+      : shown === "download"
+        ? "rgba(48, 209, 88, 0.55)"
+        : shown === "rec"
+          ? "rgba(255, 59, 48, 0.6)"
+          : "rgba(255, 255, 255, 0.17)";
+  return (
+    <motion.div
+      className="bubble"
+      style={{ x, y, scale, top: 0, width: BUBBLE, height: BUBBLE, background: fill }}
+      whileTap={{ scale: 0.9 }}
+      onClick={() => kind && onOpen(kind)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        bridge.showContextMenu();
+      }}
+    >
+      <motion.span className="bubble-rim" style={{ opacity: rim }} initial={false} animate={{ boxShadow: `inset 0 0 0 1.4px ${ring}` }} transition={{ duration: 0.45 }} />
+      <motion.div className="bubble-in" style={{ opacity, scale: inner, filter }}>
+        {/* The left activity taking over the right spot: the two dissolve into each other. */}
+        <AnimatePresence initial={false}>
+          <motion.div
+            key={shown ?? "none"}
+            className="bubble-in"
+            initial={{ opacity: 0, scale: 0.6 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.6 }}
+            transition={{ duration: 0.22, ease: [0.2, 0, 0, 1] }}
+          >
+            {shown === "clock" ? <ClockMinimal /> : shown === "rec" ? <RecMinimal /> : shown === "download" ? <DownloadMinimal active={downloads} /> : player && <MediaMinimal session={player} />}
+          </motion.div>
+        </AnimatePresence>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+function GooLayer({ w, h, cx, cy, scale, cx2, cy2, scale2, fill }: Record<"w" | "h" | "cx" | "cy" | "scale" | "cx2" | "cy2" | "scale2", MotionValue<number>> & { fill: string }) {
   const W = 700;
   const rectX = useTransform(w, (v) => W / 2 - v / 2);
   const rx = useTransform(h, (v) => v / 2);
   const ccx = useTransform(cx, (v) => W / 2 + v);
   const cr = useTransform(scale, (s) => (BUBBLE / 2) * s);
+  const ccx2 = useTransform(cx2, (v) => W / 2 + v);
+  const cr2 = useTransform(scale2, (s) => (BUBBLE / 2) * s);
   return (
     <svg className="goo" width={W} height={240} style={{ marginLeft: -W / 2 }}>
       <defs>
@@ -1592,6 +1639,7 @@ function GooLayer({ w, h, cx, cy, scale, fill }: { w: MotionValue<number>; h: Mo
       <g filter="url(#goo)">
         <motion.rect x={rectX} y={TOP} width={w} height={h} rx={rx} fill={fill} />
         <motion.circle cx={ccx} cy={cy} r={cr} fill={fill} />
+        <motion.circle cx={ccx2} cy={cy2} r={cr2} fill={fill} />
       </g>
     </svg>
   );

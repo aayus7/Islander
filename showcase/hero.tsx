@@ -101,7 +101,7 @@ if (webkit || location.hash === "#webp") {
 let hovering = false, lastHover = -1e9, px = -1, py = -1;
 type R = { x: number; y: number; w: number; h: number };
 function hit() {
-  const hr = (window as unknown as { __hitRects?: { island: R; bubble: R | null } }).__hitRects;
+  const hr = (window as unknown as { __hitRects?: { island: R; bubble: R | null; bubble2: R | null } }).__hitRects;
   const box = document.querySelector(".island")?.getBoundingClientRect();
   let inside = false;
   if (hr && box) {
@@ -110,7 +110,7 @@ function hit() {
     const dock = document.querySelector(".dock")?.getBoundingClientRect();
     // the island, its dock and the gap between them act as one surface
     const span = dock && dock.width > 0 ? { x: Math.min(left + hr.island.x, dock.left) - left, y: hr.island.y, w: Math.max(hr.island.w, dock.width), h: dock.bottom - hr.island.y } : null;
-    inside = inR(hr.island) || inR(hr.bubble) || (!!span && px >= left + span.x && px <= left + span.x + span.w && py >= span.y && py <= span.y + span.h);
+    inside = inR(hr.island) || inR(hr.bubble) || inR(hr.bubble2) || (!!span && px >= left + span.x && px <= left + span.x + span.w && py >= span.y && py <= span.y + span.h);
   }
   if (inside) lastHover = performance.now();
   // tell the website where the island is, so the page stays clickable everywhere else

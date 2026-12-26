@@ -49,8 +49,25 @@ mod imp {
         attachment: Option<String>,
     }
 
-    fn pictures_for(id: u32) -> Pictures {
-        toast_xml(id).map(|x| pictures_from_toast(&x)).unwrap_or_default()
+    fn is_discord(aumid: &str) -> bool {
+        aumid.to_lowercase().contains("discord")
+    }
+
+    /// Discord announces a file by its raw name ("Uploaded 0CC9D252-6521….jpg"): say what it
+    /// is instead, like iOS does. Anything else is left as it is.
+    fn discord_body(body: String) -> String {
+        let Some(name) = body.trim().strip_prefix("Uploaded ") else { return body };
+        let Some((_, ext)) = name.rsplit_once('.') else { return body };
+        match ext.to_lowercase().as_str() {
+            "jpg" | "jpeg" | "png" | "webp" | "heic" => "Sent a photo".into(),
+            "gif" => "Sent a GIF".into(),
+            "mp4" | "mov" | "webm" | "mkv" => "Sent a video".into(),
+            _ => body,
+        }
+    }
+
+    fn pictures_for(id: u32, aumid: &str) -> Pictures {
+        toast_xml(id).map(|x| pictures_from_toast(&x, aumid)).unwrap_or_default()
     }
 
     fn toast_xml(id: u32) -> Option<String> {
@@ -99,7 +116,7 @@ mod imp {
 
     /// The toast's pictures: the app-logo override is the sender (avatar); a hero or
     /// inline image is an attachment (shown as a thumbnail, like iOS).
-    fn pictures_from_toast(xml: &str) -> Pictures {
+    fn pictures_from_toast(xml: &str, aumid: &str) -> Pictures {
         let tags: Vec<&str> = xml.split("<image").skip(1).map(|t| t.split('>').next().unwrap_or("")).collect();
         let attr = |tag: &str, name: &str| -> Option<String> {
             let key = format!("{name}=\"");
@@ -108,7 +125,8 @@ mod imp {
             Some(tag[start..end].replace("&amp;", "&").replace("&quot;", "\"").replace("&apos;", "'"))
         };
         // A toast about a file (WhatsApp "Downloaded video.mp4", a browser download…) uses
-        // the logo slot for the file type's icon, not a person.
+        // the logo slot for the file type's icon, not a person. Discord never does: its logo
+        // is always the sender, also when they send a file ("Uploaded photo.jpg").
         let texts: String = xml
             .split("<text")
             .skip(1)
@@ -116,7 +134,7 @@ mod imp {
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
-        let about_file = texts.contains("download")
+        let about_file = !is_discord(aumid) && (texts.contains("download")
             || texts.split(|c: char| c.is_whitespace() || c == '"' || c == '\'' ).any(|w| {
                 let w = w.trim_end_matches(|c: char| matches!(c, '.' | ',' | ')' | '!' | '?'));
                 w.rsplit_once('.').is_some_and(|(stem, ext)| {
@@ -127,14 +145,14 @@ mod imp {
                                 | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "zip" | "rar" | "7z" | "exe" | "msi" | "apk" | "csv"
                         )
                 })
-            });
+            }));
         let mut out = Pictures::default();
         if tags.is_empty() {
-            eprintln!("[notify] toast has no images");
+            crate::log_line(format!("notify: {aumid}: no pictures in the notification"));
         }
         for t in &tags {
             let Some(src) = attr(t, "src") else { continue };
-            eprintln!("[notify] toast image ({}): {}", attr(t, "placement").unwrap_or_else(|| "inline".into()), src.chars().take(160).collect::<String>());
+            crate::log_line(format!("notify: {aumid}: picture ({})", attr(t, "placement").unwrap_or_else(|| "inline".into())));
             match attr(t, "placement").as_deref() {
                 // The logo override is normally the sender (Discord, Teams, WhatsApp chats…).
                 // On a toast about a file it's the file type's icon (e.g. WhatsApp
@@ -244,7 +262,8 @@ mod imp {
         };
         let id = n.Id().ok()?;
         crate::takeover::hush_app(&aumid);
-        let pics = pictures_for(id);
+        let pics = pictures_for(id, &aumid);
+        let body = if is_discord(&aumid) { discord_body(body) } else { body };
         Some(Notify { id: id.to_string(), app, title, body, icon, avatar: pics.avatar, avatar_round: pics.round, attachment: pics.attachment, aumid })
     }
 

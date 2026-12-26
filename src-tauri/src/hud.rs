@@ -1,4 +1,4 @@
-//! System HUD: watches master volume / mute and Caps / Num Lock, and tells the
+//! System HUD: watches master volume / mute, screen brightness and Caps / Num Lock, and tells the
 //! island to show its pill when one changes.
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -12,6 +12,8 @@ struct HudEvent {
 
 #[cfg(windows)]
 pub fn spawn(app: AppHandle) {
+    let a = app.clone();
+    std::thread::spawn(move || imp::brightness(a));
     std::thread::spawn(move || imp::run(app));
 }
 #[cfg(not(windows))]
@@ -42,6 +44,36 @@ pub mod imp {
                 .unwrap_or_default();
             let vol: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None).ok()?;
             Some((vol, id))
+        }
+    }
+
+    /// Brightness keys and Windows' own slider, on a built-in (laptop) screen. External
+    /// monitors don't report changes, so there's nothing to listen to there.
+    pub fn brightness(app: AppHandle) {
+        let mut last = crate::power::bright::wmi_get();
+        let mut shown_at: Option<Instant> = None;
+        crate::log_line(match last {
+            Some(b) => format!("brightness: built-in screen at {b}%"),
+            None => "brightness: no built-in screen".into(),
+        });
+        loop {
+            crate::power::bright::watch(|now| {
+                let step = last.map_or(100, |l| l.abs_diff(now));
+                last = Some(now);
+                // Adaptive brightness creeps by 1-2 % at a time: only a real step opens the
+                // pill (once it's up, it follows every change).
+                let up = shown_at.map_or(false, |t| t.elapsed() < Duration::from_millis(1600));
+                if step == 0 || (step < 3 && !up) {
+                    return;
+                }
+                shown_at = Some(Instant::now());
+                let _ = app.emit("hud://show", HudEvent { kind: "brightness", value: now as f64 / 100.0, on: false });
+                crate::hud_peek();
+                // Windows shows brightness in the same popup as volume: put that one away too.
+                crate::takeover::volume_changed();
+            });
+            // No built-in screen right now (or the connection dropped): look again later.
+            std::thread::sleep(Duration::from_secs(60));
         }
     }
 

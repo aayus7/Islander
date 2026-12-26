@@ -74,7 +74,7 @@ pub fn power_status() -> PowerStatus {
 /* ---------------- brightness ---------------- */
 
 #[cfg(windows)]
-mod bright {
+pub mod bright {
     use windows::core::{BSTR, PCWSTR};
     use windows::Win32::System::Com::*;
     use windows::Win32::System::Variant::{VARIANT, VT_I4, VT_UI1};
@@ -165,6 +165,39 @@ mod bright {
             let _ = args.Put(PCWSTR(t.as_ptr()), 0, &timeout, 0);
             let _ = args.Put(PCWSTR(b.as_ptr()), 0, &val, 0);
             svc.ExecMethod(&path, &BSTR::from("WmiSetBrightness"), WBEM_GENERIC_FLAG_TYPE(0), None::<&IWbemContext>, &args, None, None).is_ok()
+        }
+    }
+
+    /// Tells `on` the built-in screen's brightness (0-100) each time it changes. Windows
+    /// pushes these, so this sleeps in between. Returns when there's nothing to watch (no
+    /// built-in screen) or the connection drops.
+    pub fn watch(mut on: impl FnMut(u8)) {
+        com();
+        let Some(svc) = services() else { return };
+        unsafe {
+            let Ok(events) = svc.ExecNotificationQuery(
+                &BSTR::from("WQL"),
+                &BSTR::from("SELECT * FROM WmiMonitorBrightnessEvent"),
+                WBEM_GENERIC_FLAG_TYPE(WBEM_FLAG_FORWARD_ONLY.0 | WBEM_FLAG_RETURN_IMMEDIATELY.0),
+                None::<&IWbemContext>,
+            ) else {
+                return;
+            };
+            let _ = CoSetProxyBlanket(&events, 10, 0, PCWSTR::null(), RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE);
+            let name = wide("Brightness");
+            loop {
+                let mut objs = [None];
+                let mut n = 0u32;
+                let hr = events.Next(WBEM_INFINITE, &mut objs, &mut n);
+                if hr.is_err() || n == 0 {
+                    return;
+                }
+                let Some(obj) = objs[0].take() else { return };
+                let mut v = VARIANT::default();
+                if obj.Get(PCWSTR(name.as_ptr()), 0, &mut v, None, None).is_ok() {
+                    on(v.Anonymous.Anonymous.Anonymous.bVal.min(100));
+                }
+            }
         }
     }
 

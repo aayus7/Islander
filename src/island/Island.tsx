@@ -76,7 +76,7 @@ const CALM = { type: "spring" as const, stiffness: 520, damping: 46, mass: 1 };
 /** Picked up: a quick pop with a whisper of overshoot. */
 const LIFT = { type: "spring" as const, stiffness: 430, damping: 22, mass: 0.8 };
 /** Let go: one soft, critically-damped-ish glide into place (position and size together). */
-const LAND = { type: "spring" as const, stiffness: 300, damping: 30, mass: 0.9, restDelta: 0.01 };
+const LAND = { type: "spring" as const, stiffness: 420, damping: 36, mass: 0.9, restDelta: 0.01 };
 /** Carried near another edge: the island moves to where it'll sit in its window there (the app
  *  makes up for it, see run_move: W = 14), so dropping it only has to move the window. */
 const CARRY = { type: "spring" as const, stiffness: 196, damping: 28, mass: 1, restDelta: 0.01 };
@@ -1196,6 +1196,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   // Press and hold the island to pick it up; the backend then moves it with the mouse
   // and docks it where you let go (see start_move in main.rs).
   const holdTimer = useRef(0);
+  const readyTimer = useRef(0);
   const holdAt = useRef<{ x: number; y: number } | null>(null);
   const swallowClick = useRef(false);
   const NO_LIFT = "[data-no-lift], button, input, textarea, select, a, [role=slider], [draggable=true], .dock-wrap, [contenteditable]";
@@ -1217,6 +1218,9 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     if (!onBar && (aiSticky || t.closest(NO_LIFT))) return;
     holdAt.current = { x: e.screenX, y: e.screenY };
     clearTimeout(holdTimer.current);
+    // Longer than a click: have the drop spots ready by the time it lifts.
+    clearTimeout(readyTimer.current);
+    readyTimer.current = window.setTimeout(() => holdAt.current && send("island_move_ready"), 110);
     holdTimer.current = window.setTimeout(() => {
       holdAt.current = null;
       swallowClick.current = true;
@@ -1227,7 +1231,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       setPressing(false);
       setLifted(true);
       send("island_move_start", { click: false });
-    }, 360);
+    }, 300);
   };
   const liftMove = (e: React.PointerEvent<HTMLElement>) => {
     // Moving before the hold completes is a normal drag/swipe, not a pick-up.

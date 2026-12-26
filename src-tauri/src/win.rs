@@ -132,6 +132,60 @@ fn full_speed() {
     }
 }
 
+/// Move a window straight from the calling thread. Tauri's own call is first handed to the UI
+/// thread and queued behind whatever that is doing, which shows while following the mouse.
+pub fn move_raw(hwnd: isize, x: i32, y: i32) {
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER};
+    unsafe {
+        let _ = SetWindowPos(HWND(hwnd as _), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    }
+}
+
+/// Waits for the screen's next frame, so something moving is placed exactly once per frame, at
+/// the same moment in each: even steps. (A plain timer drifts against the screen, and some
+/// frames then show a longer step than others.)
+pub struct FramePace {
+    last: std::time::Instant,
+    /// Longest believable wait for this screen.
+    limit: f64,
+    bad: u8,
+}
+
+impl FramePace {
+    /// `display`: the monitor's name ("\\.\DISPLAY1").
+    pub fn new(display: Option<&String>) -> Self {
+        use windows::core::HSTRING;
+        use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+        let mut mode = DEVMODEW { dmSize: std::mem::size_of::<DEVMODEW>() as u16, ..Default::default() };
+        let hz = display
+            .filter(|n| unsafe { EnumDisplaySettingsW(&HSTRING::from(n.as_str()), ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool())
+            .map_or(60, |_| mode.dmDisplayFrequency)
+            .clamp(30, 500);
+        Self { last: std::time::Instant::now(), limit: 1.7 / hz as f64, bad: 0 }
+    }
+
+    pub fn wait(&mut self) {
+        use std::time::{Duration, Instant};
+        if self.bad > 5 {
+            std::thread::sleep(Duration::from_millis(3));
+            return;
+        }
+        let ok = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_ok();
+        let took = self.last.elapsed().as_secs_f64();
+        self.last = Instant::now();
+        // With several screens Windows may keep time with a slower one, and it returns at once
+        // when there's nothing to wait for: after a few of those, use a plain timer.
+        if !ok || took < 0.0008 || took > self.limit {
+            self.bad += 1;
+            if took < 0.0008 {
+                std::thread::sleep(Duration::from_millis(3));
+            }
+        } else {
+            self.bad = self.bad.saturating_sub(1);
+        }
+    }
+}
+
 /// Let this thread go ahead of ordinary work (it does very little): the island has to notice
 /// the cursor at once even while the PC is busy, e.g. right after signing in.
 pub fn prefer_this_thread() {

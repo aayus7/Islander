@@ -1260,10 +1260,10 @@ button { font: inherit; color: inherit; }
 /* moving the island: drop zones (full-screen, click-through) */
 .zones-window, .zones-window body, .zones-window #root { background: transparent !important; overflow: hidden; height: 100%; }
 .zones { position: fixed; inset: 0; background: radial-gradient(ellipse at center, rgba(0,0,0,0.05), rgba(0,0,0,0.28)); }
-.zone-spot { position: absolute; background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55), 0 0 18px rgba(255, 255, 255, 0.18); backdrop-filter: blur(6px); }
+.zone-spot { position: absolute; background: rgba(255, 255, 255, 0.08); box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55), 0 0 18px rgba(255, 255, 255, 0.18); will-change: transform, opacity; }
 .zone-spot.on { background: rgba(255, 255, 255, 0.92); box-shadow: 0 0 0 1px #fff, 0 0 26px 6px rgba(255, 255, 255, 0.55), 0 0 60px 14px rgba(120, 170, 255, 0.35); }
 .zones-hint-wrap { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
-.zones-hint { padding: 10px 18px; border-radius: 22px; background: rgba(20, 20, 22, 0.78); backdrop-filter: blur(20px); color: rgba(255, 255, 255, 0.92); font-size: 14px; font-weight: 500; box-shadow: 0 0 0 0.5px rgba(255,255,255,.15), 0 10px 30px rgba(0,0,0,.4); white-space: nowrap; }
+.zones-hint { padding: 10px 18px; border-radius: 22px; background: rgba(20, 20, 22, 0.9); color: rgba(255, 255, 255, 0.92); font-size: 14px; font-weight: 500; box-shadow: 0 0 0 0.5px rgba(255,255,255,.15), 0 10px 30px rgba(0,0,0,.4); white-space: nowrap; }
 .zones-hint b { font-weight: 700; }
 
 /* vertical island (docked on the left/right edge) */

@@ -549,6 +549,7 @@ fn main() {
             posters::hires_art,
             geo::geo_position,
             island_move_start,
+            island_move_ready,
             island_move_place,
             island_land_now,
             island_move_anchor,
@@ -1117,8 +1118,8 @@ fn carry_step(x: &mut f64, v: &mut f64, goal: f64, dt: f64) -> f64 {
 #[cfg(windows)]
 impl Glide {
     fn run(mut self, app: &AppHandle) {
-        // The same spring as LAND in Island.tsx (stiffness 300, damping 30, mass 0.9).
-        let (w0, z) = ((300.0f64 / 0.9).sqrt(), 30.0 / (2.0 * (300.0f64 * 0.9).sqrt()));
+        // The same spring as LAND in Island.tsx (stiffness 420, damping 36, mass 0.9).
+        let (w0, z) = ((420.0f64 / 0.9).sqrt(), 36.0 / (2.0 * (420.0f64 * 0.9).sqrt()));
         let wd = w0 * (1.0 - z * z).sqrt();
         let axis = |from: f64, to: f64, speed: f64| {
             let x0 = from - to;
@@ -1130,6 +1131,8 @@ impl Glide {
         let x = axis(self.from.0, self.to.x as f64 + spot.0 * self.scale, self.speed.0);
         let y = axis(self.from.1, self.to.y as f64 + spot.1 * self.scale, self.speed.1);
         let mut prev = Instant::now();
+        let hwnd = self.win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+        let mut pace = win::FramePace::new(self.win.current_monitor().ok().flatten().as_ref().and_then(|m| m.name()));
         let t0 = Instant::now();
         let mut last = (i32::MIN, i32::MIN);
         loop {
@@ -1149,9 +1152,9 @@ impl Glide {
             let at = ((x(t) - self.held.0 * self.scale).round() as i32, (y(t) - self.held.1 * self.scale).round() as i32);
             if at != last {
                 last = at;
-                let _ = self.win.set_position(PhysicalPosition::new(at.0, at.1));
+                win::move_raw(hwnd, at.0, at.1);
             }
-            std::thread::sleep(Duration::from_millis(4));
+            pace.wait();
         }
         let _ = self.win.set_position(self.to);
         let state = app.state::<St>();
@@ -1187,6 +1190,40 @@ fn zone_at(mon: &Monitor, x: i32, y: i32) -> (&'static str, &'static str) {
         "center"
     };
     (dock, along)
+}
+
+/// The island is being held down and may be picked up in a moment: get the drop-zone layer
+/// ready. Making it takes the UI thread a while, which used to stall the start of the first move.
+#[tauri::command]
+fn island_move_ready(app: AppHandle) {
+    prepare_zones(&app);
+}
+
+/// Make the layer in the background if it isn't there. It's only needed while moving: it's
+/// freed again a minute after it was last used, instead of keeping a hidden page in memory.
+fn prepare_zones(app: &AppHandle) {
+    static USED: Mutex<Option<Instant>> = Mutex::new(None);
+    let waiting = USED.lock().unwrap().replace(Instant::now()).is_some();
+    if waiting {
+        return; // there already, with something keeping an eye on it
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = zones_window(&app);
+        loop {
+            std::thread::sleep(Duration::from_secs(10));
+            let mut used = USED.lock().unwrap();
+            if MOVING.load(Ordering::Relaxed) {
+                *used = Some(Instant::now());
+            } else if used.map_or(true, |t| t.elapsed() > Duration::from_secs(60)) {
+                *used = None;
+                break;
+            }
+        }
+        if let Some(z) = app.get_webview_window("zones") {
+            let _ = z.destroy();
+        }
+    });
 }
 
 /// The full-screen layer that shows the drop zones while moving (made on first use).
@@ -1264,14 +1301,7 @@ fn run_move(app: &AppHandle, click: bool) -> Option<Glide> {
     let state = app.state::<St>();
     let ss = current_island_scale(&state.store.get());
     let pressed = |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { (GetAsyncKeyState(vk.0 as i32) as u16) & 0x8000 != 0 };
-    // The drop-zone layer is made in the background the first time, so the island
-    // starts following the mouse at once.
-    if app.get_webview_window("zones").is_none() {
-        let a = app.clone();
-        std::thread::spawn(move || {
-            let _ = zones_window(&a);
-        });
-    }
+    prepare_zones(app); // normally there already: made while the button was being held
     let mut zones: Option<WebviewWindow> = None;
     let mut zones_on: Option<String> = None; // display the zones layer is showing on
     let mut last: Option<(&'static str, &'static str, Monitor)> = None;
@@ -1303,6 +1333,18 @@ fn run_move(app: &AppHandle, click: bool) -> Option<Glide> {
         let (cx, cy) = anchor();
         grab = (p.x as f64 - pos.0 - cx * scale, p.y as f64 - pos.1 - cy * scale);
     }
+    // Asked once: these questions go to the UI thread and wait for its answer.
+    let screens = win.available_monitors().unwrap_or_default();
+    let screen_at = |x: i32, y: i32| {
+        screens.iter().find(|m| {
+            let (p, z) = (m.position(), m.size());
+            x >= p.x && y >= p.y && x < p.x + z.width as i32 && y < p.y + z.height as i32
+        })
+    };
+    let hwnd = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+    win::prefer_this_thread();
+    let mut pace = win::FramePace::new(win.current_monitor().ok().flatten().as_ref().and_then(|m| m.name()));
+    let mut put = (i32::MIN, i32::MIN);
     let mut speed = (0.0f64, 0.0f64);
     // Where the island is inside the window right now, following ANCHOR like the page does.
     let mut held = anchor();
@@ -1315,7 +1357,7 @@ fn run_move(app: &AppHandle, click: bool) -> Option<Glide> {
         (s.dock.clone(), s.dock_along.clone())
     };
     loop {
-        std::thread::sleep(Duration::from_millis(4));
+        pace.wait();
         let dt = prev.elapsed().as_secs_f64().clamp(0.001, 0.05);
         prev = Instant::now();
         if pressed(VK_ESCAPE) || t0.elapsed() > Duration::from_secs(90) {
@@ -1342,7 +1384,7 @@ fn run_move(app: &AppHandle, click: bool) -> Option<Glide> {
         unsafe {
             let _ = GetCursorPos(&mut p);
         }
-        let Some(mon) = win.monitor_from_point(p.x as f64, p.y as f64).ok().flatten() else { continue };
+        let Some(mon) = screen_at(p.x, p.y).cloned() else { continue };
         scale = mon.scale_factor();
         let spot = anchor();
         if ANCHOR_JUMP.swap(false, Ordering::SeqCst) {
@@ -1367,12 +1409,18 @@ fn run_move(app: &AppHandle, click: bool) -> Option<Glide> {
         pull(&mut grab.0, &mut grab_speed.0, hx);
         pull(&mut grab.1, &mut grab_speed.1, hy);
         let target = (p.x as f64 - grab.0 - cx * scale, p.y as f64 - grab.1 - cy * scale);
-        let k = 1.0 - (-dt / 0.04).exp();
+        // Right with the cursor: only enough easing to take the grain out of the mouse's steps.
+        // (It used to trail by 40 ms, for weight; it felt like lag.)
+        let k = 1.0 - (-dt / 0.008).exp();
         let was = (pos.0 + cx * scale, pos.1 + cy * scale);
         pos.0 += (target.0 - pos.0) * k;
         pos.1 += (target.1 - pos.1) * k;
         speed = (speed.0 * 0.7 + (pos.0 + cx * scale - was.0) / dt * 0.3, speed.1 * 0.7 + (pos.1 + cy * scale - was.1) / dt * 0.3);
-        let _ = win.set_position(PhysicalPosition::new(pos.0.round() as i32, pos.1.round() as i32));
+        let at = (pos.0.round() as i32, pos.1.round() as i32);
+        if at != put {
+            put = at;
+            win::move_raw(hwnd, at.0, at.1);
+        }
         // Drop zones on the display under the cursor.
         if zones.is_none() {
             zones = app.get_webview_window("zones");
@@ -1405,17 +1453,6 @@ fn run_move(app: &AppHandle, click: bool) -> Option<Glide> {
     if let Some(z) = &zones {
         let _ = z.hide();
         let _ = z.set_ignore_cursor_events(true);
-        // The drop-zone page is only needed while moving: free it a little later (unless
-        // another move has started), instead of keeping a hidden page in memory for good.
-        let app2 = app.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(20));
-            if !MOVING.load(Ordering::Relaxed) {
-                if let Some(z) = app2.get_webview_window("zones") {
-                    let _ = z.destroy();
-                }
-            }
-        });
     }
     // Where the window goes: the chosen spot, or back where it was (Esc).
     let (old, new, to) = match last.filter(|_| !cancelled) {
@@ -1817,7 +1854,7 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
             let resting = MOVING.load(Ordering::Relaxed) || {
                 let mut d = DROPPED.lock().unwrap();
                 match d.as_mut() {
-                    Some((at, x, y)) if at.elapsed() < Duration::from_millis(260) => {
+                    Some((at, x, y)) if at.elapsed() < Duration::from_millis(200) => {
                         (*x, *y) = (cursor.x, cursor.y);
                         true
                     }

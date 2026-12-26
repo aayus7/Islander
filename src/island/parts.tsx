@@ -163,9 +163,10 @@ export function gradientStops(color: string, n: number): string[] {
 
 function Bar({ x, band, playing, color, height, width }: { x: number; band: number; playing: boolean; color: string; height: number; width: number }) {
   // Heights come straight from the audio analysis, which does all the smoothing: no more
-  // here, so the bars stay on the sound. (A very stiff spring only for play/pause transitions.)
+  // here, so the bars stay on the sound. (The very stiff spring is only for play/pause:
+  // it trails the sound by less than 10 ms.)
   const target = useMotionValue(width);
-  const h = useSpring(target, { stiffness: 2400, damping: 70, mass: 0.35 });
+  const h = useSpring(target, { stiffness: 12000, damping: 110, mass: 0.25 });
 
   useEffect(() => {
     const lv = levels[band];

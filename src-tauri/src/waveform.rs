@@ -5,7 +5,8 @@
 //! * A bar's height is a fixed function of how loud its slice is. It is *not* measured
 //!   against its own recent peak: a quiet intro stays small and the drop fills the bars,
 //!   and a bar rests as a dot when nothing happens in its range.
-//! * They move with one rounded glide up and down (no snapping up on each hit).
+//! * Hits stand out: whatever rises above a bar's last moment is exaggerated, so it moves as
+//!   much as on the iPhone. Short glides round the turns.
 
 pub const BANDS: usize = 6;
 /// Each bar's range in Hz.
@@ -13,8 +14,15 @@ const RANGE: [(f32, f32); BANDS] = [(45.0, 95.0), (95.0, 200.0), (220.0, 520.0),
 /// The amplitude that fills each bar (music has less energy the higher you go).
 const FULL: [f32; BANDS] = [0.60, 0.66, 0.0945, 0.034, 0.0124, 0.0100];
 const CURVE: f32 = 0.6;
-/// Seconds of glide, split over two stages so the turns are round.
-const GLIDE: f32 = 0.055;
+/// Seconds of glide up and down, split over two stages so the turns are round.
+const RISE: f32 = 0.025;
+const FALL: f32 = 0.045;
+/// How much a change is exaggerated, measured against the bar's average over PUNCH_OVER seconds.
+const PUNCH: f32 = 0.8;
+const PUNCH_OVER: f32 = 0.3;
+/// Bars from this one up use a window a quarter as long: snares and hi-hats are over quickly,
+/// and a long window smears them. (Bass needs the long one to be told apart.)
+const QUICK: usize = 3;
 /// Loudness (dBFS, RMS) of a normal song at full volume, what FULL is measured at.
 const NORMAL: f32 = -8.0;
 /// How far (dB) below the strongest range one must stay to count as cut out.
@@ -23,6 +31,8 @@ const MISSING: f32 = 24.0;
 pub struct Waveform {
     a: [f32; BANDS],
     b: [f32; BANDS],
+    /// Each bar's recent average height, before the exaggeration.
+    avg: [f32; BANDS],
     /// How loud the music's loud parts are. An app turned down (or a quiet recording) is
     /// made up for with this; it moves slowly, so a song keeps its own quiet and loud parts.
     loud: f32,
@@ -39,12 +49,23 @@ pub fn fft_size(rate: f32) -> usize {
     ((rate / 48_000.0).log2().round().max(-1.0).exp2() * 2048.0) as usize
 }
 
+/// |X|² of each FFT bin scaled to amplitude²: over the whole window, and over its newest quarter.
+#[derive(Clone, Copy)]
+pub struct Power<'a> {
+    pub long: &'a [f32],
+    pub short: &'a [f32],
+    /// Width of a bin of `long` (one of `short` is four times as wide).
+    pub bin_hz: f32,
+}
+
 /// How strong each bar's range is, as a share of what fills the bar.
-pub fn amplitudes(p: &[f32], bin_hz: f32) -> [f32; BANDS] {
+pub fn amplitudes(power: Power) -> [f32; BANDS] {
     std::array::from_fn(|i| {
+        // (Noise-like sound reads twice as strong through a quarter window.)
+        let (p, bin_hz, scale) = if i < QUICK { (power.long, power.bin_hz, 1.0) } else { (power.short, power.bin_hz * 4.0, 0.5) };
         let lo = ((RANGE[i].0 / bin_hz) as usize).clamp(1, p.len() - 1);
         let hi = ((RANGE[i].1 / bin_hz).ceil() as usize).clamp(lo + 1, p.len());
-        (p[lo..hi].iter().sum::<f32>() / (hi - lo) as f32).sqrt() / FULL[i]
+        (p[lo..hi].iter().sum::<f32>() / (hi - lo) as f32).sqrt() * scale / FULL[i]
     })
 }
 
@@ -55,12 +76,13 @@ impl Waveform {
     }
 
     pub fn new() -> Self {
-        Self { a: [0.0; BANDS], b: [0.0; BANDS], loud: NORMAL, lift: [0.0; BANDS], top: [-20.0; BANDS], missing: [0.0; BANDS] }
+        Self { a: [0.0; BANDS], b: [0.0; BANDS], avg: [0.0; BANDS], loud: NORMAL, lift: [0.0; BANDS], top: [-20.0; BANDS], missing: [0.0; BANDS] }
     }
 
     pub fn reset(&mut self) {
         self.a = [0.0; BANDS];
         self.b = [0.0; BANDS];
+        self.avg = [0.0; BANDS];
     }
 
     /// Audio drivers and headset software can cut a whole range (typically the bass, by 30 dB)
@@ -85,9 +107,9 @@ impl Waveform {
         }
     }
 
-    /// One step of `dt` seconds. `power`: |X|² of each FFT bin scaled to amplitude² (None =
-    /// silence), `bin_hz`: a bin's width, `rms_db`: loudness of the same samples.
-    pub fn step(&mut self, power: Option<&[f32]>, bin_hz: f32, rms_db: f32, dt: f32) -> [f32; BANDS] {
+    /// One step of `dt` seconds. `power`: None = silence, `rms_db`: loudness of the same
+    /// samples.
+    pub fn step(&mut self, power: Option<Power>, rms_db: f32, dt: f32) -> [f32; BANDS] {
         let mut target = [0.0f32; BANDS];
         if let Some(p) = power.filter(|_| rms_db > -66.0) {
             if rms_db > self.loud {
@@ -98,16 +120,20 @@ impl Waveform {
             }
             self.loud = self.loud.clamp(-60.0, 0.0);
             let gain = 10f32.powf((NORMAL - self.loud) / 20.0);
-            let now = amplitudes(p, bin_hz);
+            let now = amplitudes(p);
             self.mend(&now, gain, dt);
             for i in 0..BANDS {
                 let level = now[i] * gain;
-                target[i] = (level * 10f32.powf(self.lift[i] / 20.0)).powf(CURVE).min(1.2);
+                let height = (level * 10f32.powf(self.lift[i] / 20.0)).powf(CURVE).min(1.2);
+                self.avg[i] += (height - self.avg[i]) * (1.0 - (-dt / PUNCH_OVER).exp());
+                target[i] = (height + PUNCH * (height - self.avg[i])).clamp(0.0, 1.25);
             }
         }
-        let k = 1.0 - (-2.0 * dt / GLIDE).exp();
+        let glide = |seconds: f32| 1.0 - (-2.0 * dt / seconds).exp();
+        let (rise, fall) = (glide(RISE), glide(FALL));
         let mut out = [0.0f32; BANDS];
         for i in 0..BANDS {
+            let k = if target[i] > self.b[i] { rise } else { fall };
             self.a[i] += (target[i] - self.a[i]) * k;
             self.b[i] += (self.a[i] - self.b[i]) * k;
             if target[i] == 0.0 && self.b[i] < 0.004 {

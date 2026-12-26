@@ -12,7 +12,7 @@ mod imp {
     use std::time::{Duration, Instant};
     use tauri::{AppHandle, Emitter};
 
-    use crate::waveform::{fft_size, Waveform, BANDS};
+    use crate::waveform::{fft_size, Power, Waveform, BANDS};
     const FRAME: Duration = Duration::from_millis(16); // ~60 updates/s
 
     #[derive(Default)]
@@ -142,7 +142,14 @@ mod imp {
         let mut input = fft.make_input_vec();
         let mut spectrum = fft.make_output_vec();
         let mut power = vec![0.0f32; spectrum.len()];
-        let window: Vec<f32> = (0..size).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / (size as f32 - 1.0)).cos()).collect();
+        // The newest quarter once more by itself, for the quick treble bars.
+        let quick = size / 4;
+        let fft_quick = RealFftPlanner::<f32>::new().plan_fft_forward(quick);
+        let mut input_quick = fft_quick.make_input_vec();
+        let mut spectrum_quick = fft_quick.make_output_vec();
+        let mut power_quick = vec![0.0f32; spectrum_quick.len()];
+        let hann = |n: usize| -> Vec<f32> { (0..n).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / (n as f32 - 1.0)).cos()).collect() };
+        let (window, window_quick) = (hann(size), hann(quick));
         let bin_hz = rate / size as f32;
         let mut bars = Waveform::new();
         let mut zero_frames = 0u32;
@@ -232,26 +239,34 @@ mod imp {
                         input[i] = s * window[i];
                         energy += s * s;
                     }
+                    let start = g.samples.len() - quick;
+                    for (i, s) in g.samples[start..].iter().enumerate() {
+                        input_quick[i] = s * window_quick[i];
+                    }
                     true
                 } else {
                     false
                 }
             };
             let rms_db = 10.0 * (energy / size as f32 + 1e-12).log10();
-            let heard = has_audio && fft.process(&mut input, &mut spectrum).is_ok();
+            let heard = has_audio && fft.process(&mut input, &mut spectrum).is_ok() && fft_quick.process(&mut input_quick, &mut spectrum_quick).is_ok();
             if heard {
-                let norm = 2.0 / (size as f32 * 0.5); // amplitude, Hann-corrected
+                let norm = |n: usize| (2.0 / (n as f32 * 0.5)).powi(2); // amplitude², Hann-corrected
                 for (p, c) in power.iter_mut().zip(&spectrum) {
-                    *p = c.norm_sqr() * norm * norm;
+                    *p = c.norm_sqr() * norm(size);
+                }
+                for (p, c) in power_quick.iter_mut().zip(&spectrum_quick) {
+                    *p = c.norm_sqr() * norm(quick);
                 }
             }
+            let now = Power { long: &power, short: &power_quick, bin_hz };
             if rms_db > -90.0 {
                 last_sound = Instant::now();
             }
             #[cfg(debug_assertions)]
             if rms_db > -66.0 && heard_for >= 0.0 {
                 heard_for += dt;
-                for (b, l) in balance.iter_mut().zip(crate::waveform::amplitudes(&power, bin_hz)) {
+                for (b, l) in balance.iter_mut().zip(crate::waveform::amplitudes(now)) {
                     *b = b.max(l);
                 }
                 if heard_for > 15.0 {
@@ -259,7 +274,7 @@ mod imp {
                     heard_for = -1.0;
                 }
             }
-            let levels = bars.step(heard.then_some(&power[..]), bin_hz, rms_db, dt);
+            let levels = bars.step(heard.then_some(now), rms_db, dt);
             let any = levels.iter().any(|&v| v > 0.0);
 
             if any {

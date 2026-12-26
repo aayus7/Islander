@@ -1,5 +1,5 @@
-//! Real waveform: captures whatever the PC is playing (WASAPI loopback on the default
-//! output device), turns it into the six bars (waveform.rs), and emits "audio://levels"
+//! Real waveform: captures whatever the PC is playing (straight from the apps, see
+//! loopback.rs; or, where Windows can't do that, loopback on the default output device), turns it into the six bars (waveform.rs), and emits "audio://levels"
 //! as an array of 0..1 values. Silence → nothing is emitted after a few zero frames.
 
 #[cfg(windows)]
@@ -21,14 +21,40 @@ mod imp {
         fresh: usize,
     }
 
+    /// Where the sound comes from.
+    enum Source {
+        Apps(crate::loopback::AppsAudio),
+        Device { _stream: cpal::Stream, id: Option<cpal::DeviceId> },
+    }
+
+    enum End {
+        DeviceChanged,
+        Deaf,
+    }
+
     pub fn spawn(app: AppHandle) {
-        std::thread::spawn(move || loop {
-            if let Err(e) = run(&app) {
-                eprintln!("audio capture: {e}");
+        std::thread::spawn(move || {
+            // The apps' own sound first; the output device's when that fails or hears nothing.
+            let mut apps = true;
+            let mut patience = Duration::from_millis(2500);
+            loop {
+                match run(&app, apps, patience) {
+                    Ok(End::DeviceChanged) => {}
+                    // Something plays but this way hears nothing: try the other way, and wait
+                    // longer each time (an app can report sound that nobody can hear).
+                    Ok(End::Deaf) => {
+                        apps = !apps;
+                        patience = (patience * 2).min(Duration::from_secs(60));
+                    }
+                    Err(e) => {
+                        crate::log_line(format!("waveform: capture stopped ({e})"));
+                        apps = !apps;
+                    }
+                }
+                let _ = app.emit("audio://levels", vec![0.0f32; BANDS]);
+                // Device switched, unplugged, or failed: rebuild shortly.
+                std::thread::sleep(Duration::from_millis(800));
             }
-            let _ = app.emit("audio://levels", vec![0.0f32; BANDS]);
-            // Device switched, unplugged, or failed: rebuild shortly.
-            std::thread::sleep(Duration::from_millis(800));
         });
     }
 
@@ -54,20 +80,19 @@ mod imp {
         0
     }
 
-    fn run(app: &AppHandle) -> Result<(), String> {
-        let host = cpal::default_host();
+    type Shared = (Arc<Mutex<Buf>>, Arc<AtomicBool>);
+
+    /// Listen to the default output device (what you hear, driver effects included).
+    fn open_device(host: &cpal::Host, (buf, failed): &Shared) -> Result<(Source, f32), String> {
         let device = host.default_output_device().ok_or("no output device")?;
         let device_id = device.id().ok();
-        let device_name = format!("{:?}", device_id);
-        crate::log_line(format!("waveform: listening to {device_name}"));
+        crate::log_line(format!("waveform: listening to the output device {device_id:?}"));
         let supported = device.default_output_config().map_err(|e| e.to_string())?;
         let channels = supported.channels() as usize;
         let rate = supported.sample_rate() as f32;
         let format = supported.sample_format();
         let size = fft_size(rate);
 
-        let buf = Arc::new(Mutex::new(Buf::default()));
-        let failed = Arc::new(AtomicBool::new(false));
         let (b, f) = (buf.clone(), failed.clone());
 
         // An *input* stream on an *output* device = WASAPI loopback (what you hear).
@@ -97,6 +122,21 @@ mod imp {
             )
             .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
+        Ok((Source::Device { _stream: stream, id: device_id }, rate))
+    }
+
+    fn run(app: &AppHandle, apps: bool, patience: Duration) -> Result<End, String> {
+        let host = cpal::default_host();
+        let shared: Shared = Default::default();
+        let (buf, failed) = shared.clone();
+        let (source, rate) = if apps {
+            let a = crate::loopback::AppsAudio::start().map_err(|e| e.to_string())?;
+            crate::log_line("waveform: listening to the apps directly".into());
+            (Source::Apps(a), crate::loopback::RATE as f32)
+        } else {
+            open_device(&host, &shared)?
+        };
+        let size = fft_size(rate);
 
         let fft = RealFftPlanner::<f32>::new().plan_fft_forward(size);
         let mut input = fft.make_input_vec();
@@ -108,8 +148,14 @@ mod imp {
         let mut zero_frames = 0u32;
         let mut last_device_check = Instant::now();
         let mut last_frame = Instant::now();
-        // When the capture last got sound, to catch it going deaf (see below).
+        // When sound data last arrived, and when it last wasn't pure silence.
         let mut last_packet = Instant::now();
+        let mut last_sound = Instant::now();
+        // Development: note once what kind of sound comes in (driver effects show here).
+        #[cfg(debug_assertions)]
+        let mut heard_for = 0.0f32;
+        #[cfg(debug_assertions)]
+        let mut balance = [0.0f32; BANDS];
 
         loop {
             // At most 120 updates a second: the island eases between them at the screen's own
@@ -131,6 +177,11 @@ mod imp {
             // waveform, so skip the analysis and the updates until it's back.
             if !crate::ISLAND_SHOWN.load(Ordering::Relaxed) {
                 buf.lock().unwrap().fresh = 0;
+                if let Source::Apps(a) = &source {
+                    // Keep emptying it, or it hands over stale sound on return.
+                    let _ = a.read(&mut Vec::new());
+                }
+                last_sound = Instant::now();
                 bars.reset();
                 zero_frames = 0; // so a few zero frames go out on return (bars settle)
                 std::thread::sleep(Duration::from_millis(100));
@@ -140,17 +191,17 @@ mod imp {
             // Rebuild if the default output changes (e.g. you switch to headphones).
             if last_device_check.elapsed() > Duration::from_secs(1) {
                 last_device_check = Instant::now();
-                let now_id = host.default_output_device().and_then(|d| d.id().ok());
-                if now_id != device_id {
-                    crate::log_line(format!("waveform: output changed to {:?}, switching", now_id));
-                    return Ok(());
+                if let Source::Device { id, .. } = &source {
+                    let now_id = host.default_output_device().and_then(|d| d.id().ok());
+                    if now_id != *id {
+                        crate::log_line(format!("waveform: output changed to {now_id:?}, switching"));
+                        return Ok(End::DeviceChanged);
+                    }
                 }
-                // Apps are playing sound but this capture has heard nothing for a while: it's
-                // listening to the wrong device (headphones connecting can swap the output under
-                // it without Windows saying so). Start over on whatever plays now.
-                if last_packet.elapsed() > Duration::from_millis(2500) && crate::audio::meters::anything_audible() {
-                    crate::log_line(format!("waveform: {device_name} went quiet while apps play sound, restarting"));
-                    return Ok(());
+                // Apps are playing sound but this capture has heard nothing for a while.
+                if last_sound.elapsed() > patience && crate::audio::meters::anything_audible() {
+                    crate::log_line(format!("waveform: heard nothing for {patience:?} while apps play sound (apps directly: {apps}), trying the other way"));
+                    return Ok(End::Deaf);
                 }
             }
 
@@ -160,6 +211,14 @@ mod imp {
             let mut energy = 0.0f32;
             let has_audio = {
                 let mut g = buf.lock().unwrap();
+                if let Source::Apps(a) = &source {
+                    let n = a.read(&mut g.samples).map_err(|e| e.to_string())?;
+                    g.fresh += n;
+                    let len = g.samples.len();
+                    if len > size * 4 {
+                        g.samples.drain(..len - size * 2);
+                    }
+                }
                 let fresh = g.fresh;
                 g.fresh = 0;
                 if fresh > 0 {
@@ -184,6 +243,20 @@ mod imp {
                 let norm = 2.0 / (size as f32 * 0.5); // amplitude, Hann-corrected
                 for (p, c) in power.iter_mut().zip(&spectrum) {
                     *p = c.norm_sqr() * norm * norm;
+                }
+            }
+            if rms_db > -90.0 {
+                last_sound = Instant::now();
+            }
+            #[cfg(debug_assertions)]
+            if rms_db > -66.0 && heard_for >= 0.0 {
+                heard_for += dt;
+                for (b, l) in balance.iter_mut().zip(crate::waveform::amplitudes(&power, bin_hz)) {
+                    *b = b.max(l);
+                }
+                if heard_for > 15.0 {
+                    crate::log_line(format!("waveform: apps directly {apps}, loudness {:.0} dB, highs per bar (dB vs full) {:.0?}", bars.loudness(), balance.map(|v| 20.0 * v.max(1e-6).log10())));
+                    heard_for = -1.0;
                 }
             }
             let levels = bars.step(heard.then_some(&power[..]), bin_hz, rms_db, dt);

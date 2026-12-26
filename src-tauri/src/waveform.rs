@@ -17,6 +17,8 @@ const CURVE: f32 = 0.6;
 const GLIDE: f32 = 0.055;
 /// Loudness (dBFS, RMS) of a normal song at full volume, what FULL is measured at.
 const NORMAL: f32 = -8.0;
+/// How far (dB) below the strongest range one must stay to count as cut out.
+const MISSING: f32 = 24.0;
 
 pub struct Waveform {
     a: [f32; BANDS],
@@ -24,6 +26,12 @@ pub struct Waveform {
     /// How loud the music's loud parts are. An app turned down (or a quiet recording) is
     /// made up for with this; it moves slowly, so a song keeps its own quiet and loud parts.
     loud: f32,
+    /// Extra gain (dB) per bar for a range the PC's sound is missing: see `mend`.
+    lift: [f32; BANDS],
+    /// Each range's recent high, relative to a full bar (dB).
+    top: [f32; BANDS],
+    /// Seconds each range has looked cut out.
+    missing: [f32; BANDS],
 }
 
 /// Samples per analysis: about 45 ms of sound whatever the device's rate.
@@ -31,14 +39,50 @@ pub fn fft_size(rate: f32) -> usize {
     ((rate / 48_000.0).log2().round().max(-1.0).exp2() * 2048.0) as usize
 }
 
+/// How strong each bar's range is, as a share of what fills the bar.
+pub fn amplitudes(p: &[f32], bin_hz: f32) -> [f32; BANDS] {
+    std::array::from_fn(|i| {
+        let lo = ((RANGE[i].0 / bin_hz) as usize).clamp(1, p.len() - 1);
+        let hi = ((RANGE[i].1 / bin_hz).ceil() as usize).clamp(lo + 1, p.len());
+        (p[lo..hi].iter().sum::<f32>() / (hi - lo) as f32).sqrt() / FULL[i]
+    })
+}
+
 impl Waveform {
+    #[cfg(debug_assertions)]
+    pub fn loudness(&self) -> f32 {
+        self.loud
+    }
+
     pub fn new() -> Self {
-        Self { a: [0.0; BANDS], b: [0.0; BANDS], loud: NORMAL }
+        Self { a: [0.0; BANDS], b: [0.0; BANDS], loud: NORMAL, lift: [0.0; BANDS], top: [-20.0; BANDS], missing: [0.0; BANDS] }
     }
 
     pub fn reset(&mut self) {
         self.a = [0.0; BANDS];
         self.b = [0.0; BANDS];
+    }
+
+    /// Audio drivers and headset software can cut a whole range (typically the bass, by 30 dB)
+    /// before Islander hears it. Music with a missing range is told apart from music that is
+    /// merely light on it by comparing the ranges with each other: the bass normally towers over
+    /// the rest. Only a range that stays 20+ dB below the strongest one, for seconds on end, is
+    /// brought back up, to where its loud moments nearly fill the bar.
+    fn mend(&mut self, now: &[f32; BANDS], gain: f32, dt: f32) {
+        for i in 0..BANDS {
+            let db = (20.0 * (now[i] * gain).max(1e-5).log10()).clamp(-70.0, 6.0);
+            self.top[i] = if db > self.top[i] { db } else { self.top[i] - 5.0 * dt };
+        }
+        let best = self.top.iter().copied().fold(-70.0, f32::max);
+        for i in 0..BANDS {
+            let short = best - self.top[i];
+            // Only the two bass bars: that's what gets cut. (Measured before the lift, so once
+            // found missing it stays found.)
+            self.missing[i] = if i < 2 && short > MISSING { (self.missing[i] + dt).min(4.0) } else { (self.missing[i] - 2.0 * dt).max(0.0) };
+            let want = if self.missing[i] > 1.5 { short - 2.0 } else { 0.0 };
+            let step = 30.0 * dt;
+            self.lift[i] += (want.min(45.0) - self.lift[i]).clamp(-step, step);
+        }
     }
 
     /// One step of `dt` seconds. `power`: |X|² of each FFT bin scaled to amplitude² (None =
@@ -54,11 +98,11 @@ impl Waveform {
             }
             self.loud = self.loud.clamp(-60.0, 0.0);
             let gain = 10f32.powf((NORMAL - self.loud) / 20.0);
+            let now = amplitudes(p, bin_hz);
+            self.mend(&now, gain, dt);
             for i in 0..BANDS {
-                let lo = ((RANGE[i].0 / bin_hz) as usize).clamp(1, p.len() - 1);
-                let hi = ((RANGE[i].1 / bin_hz).ceil() as usize).clamp(lo + 1, p.len());
-                let amp = (p[lo..hi].iter().sum::<f32>() / (hi - lo) as f32).sqrt();
-                target[i] = (amp * gain / FULL[i]).powf(CURVE).min(1.2);
+                let level = now[i] * gain;
+                target[i] = (level * 10f32.powf(self.lift[i] / 20.0)).powf(CURVE).min(1.2);
             }
         }
         let k = 1.0 - (-2.0 * dt / GLIDE).exp();

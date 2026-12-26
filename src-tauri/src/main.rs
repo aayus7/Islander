@@ -19,6 +19,8 @@ mod media;
 mod mic;
 mod screenrec;
 mod localsend;
+#[cfg(windows)]
+mod loopback;
 mod localsend_core;
 mod speech;
 mod notify;

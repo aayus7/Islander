@@ -18,7 +18,7 @@ export function MediaCompact({ session, width, height }: { session: MediaSession
     <div className="row" style={{ width, height, padding: "0 9px 0 8px", justifyContent: "space-between" }}>
       <CompactArt session={session} color={color} size={23} radius={6.5} />
       <div style={{ paddingRight: 3 }}>
-        <Waveform playing={session.playing} color={color} art={session.artwork} barWidth={2.2} />
+        <Waveform playing={session.playing} color={color} height={17} />
       </div>
     </div>
   );
@@ -455,7 +455,7 @@ export function MediaExpanded({
           </motion.div>
         </div>
         <div className="mx-fade" style={{ width: 36, display: "flex", justifyContent: "flex-end", alignSelf: "center" }}>
-          <Waveform playing={cur.playing} color={color} art={session.artwork} />
+          <Waveform playing={cur.playing} color={color} />
         </div>
       </motion.div>
 

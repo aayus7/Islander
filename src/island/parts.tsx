@@ -1,8 +1,7 @@
 import { motion, useAnimationControls, useMotionValue, useSpring, useTransform } from "motion/react";
 import { blurred, makeBlurred } from "../lib/blur";
 import { levels, startAudio } from "../lib/audio";
-import { useArtShades } from "../lib/hooks";
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 /* ---------- Artwork ---------- */
 
@@ -89,23 +88,20 @@ const BAND_ORDER: Record<number, number[]> = {
   6: [0, 1, 2, 3, 4, 5],
 };
 
-/** iOS proportions: a bar is as wide as its resting dot, the gap about 0.72 of that, and a
- *  full bar ten times as tall. */
 export function Waveform({
-  playing, color, art, bars = 6, barWidth = 2.7,
-}: { playing: boolean; color: string; art?: string | null; bars?: number; barWidth?: number }) {
+  playing, color, bars = 6, height = 22, barWidth = 3, gap = 2,
+}: { playing: boolean; color: string; bars?: number; height?: number; barWidth?: number; gap?: number }) {
   useEffect(startAudio, []);
   const order = BAND_ORDER[bars] ?? BAND_ORDER[6];
-  const shades = useArtShades(art ?? null, bars, color);
+  const shades = useMemo(() => gradientStops(color, bars), [color, bars]);
   // Widths and gaps land on whole screen pixels, so every bar is equally wide and crisp. The
   // heights don't: drawn as SVG they grow by fractions of a pixel, where boxes would jump a
   // whole pixel at a time.
   const dpr = window.devicePixelRatio || 1;
   const snap = (v: number) => Math.max(1, Math.round(v * dpr)) / dpr;
   const bw = snap(barWidth);
-  const pitch = Math.max(bw + 1 / dpr, snap(barWidth * 1.72));
+  const pitch = bw + snap(gap);
   const width = pitch * (bars - 1) + bw;
-  const height = Math.round(barWidth * 10);
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ display: "block", flexShrink: 0, overflow: "visible" }}>
       {order.map((band, i) => (
@@ -152,7 +148,7 @@ export function visibleOnBlack(color: string): string {
   return `rgb(${c.map(Math.round).join(", ")})`;
 }
 
-/** From a colour to a pale tint of it, in n steps. */
+/** iOS-style gradient: the artwork's colour on the left, easing to a pale tint on the right. */
 export function gradientStops(color: string, n: number): string[] {
   const [r, g, b] = toRgb(color);
   // Fade toward a pale tint of the *same* colour (not a shared grey), so every source
@@ -189,7 +185,9 @@ function Bar({ x, band, playing, color, height, width }: { x: number; band: numb
       x={x}
       width={width}
       rx={width / 2}
-      style={{ transition: "fill 0.6s cubic-bezier(0.4, 0, 0.2, 1)", fill: color }}
+      initial={false}
+      animate={{ fill: color }}
+      transition={{ duration: 0.6, ease: [0.4, 0, 0.2, 1] }}
       height={h}
       y={y}
     />

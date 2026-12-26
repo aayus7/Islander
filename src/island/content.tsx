@@ -323,7 +323,7 @@ export function MediaExpanded({
       <div
         className="cover-card"
         style={{ width: card.boxW, height: height + card.extra, paddingTop: CARD_PAD }}
-        title="Back to the player"
+        aria-label="Back to the player"
         onClick={(e) => {
           e.stopPropagation();
           back();

@@ -1401,7 +1401,12 @@ fn run_move(app: &AppHandle, click: bool) -> Option<Glide> {
         let (long, short) = (50.0 * ss * scale, 10.0 * ss * scale);
         let (hx, hy) = if upright { (short, long) } else { (long, short) };
         let pull = |x: &mut f64, v: &mut f64, half: f64| {
-            const W: f64 = 18.0; // critically damped, no overshoot
+            // Critically damped, and a moment after the page starts shrinking: any quicker and
+            // an open panel rises before it gets smaller.
+            const W: f64 = 14.0;
+            if t0.elapsed() < Duration::from_millis(45) {
+                return;
+            }
             let goal = x.clamp(-half, half);
             *v += (W * W * (goal - *x) - 2.0 * W * *v) * dt;
             *x += *v * dt;

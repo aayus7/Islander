@@ -685,7 +685,7 @@ function About() {
         </Row>
       </Group>
       <Group title="Made by" footer="Islander is free and made by one person. If it makes your desktop better, a coffee on Ko-fi helps keep it going.">
-        <Row label="aayus" hint="Designed and built Islander: every pixel, animation and line of code">
+        <Row label="aayus" hint="Creator of Islander">
           <button className="sp-btn kofi" onClick={() => send("launch", { target: "https://ko-fi.com/aayus7" })}>Support on Ko-fi</button>
         </Row>
       </Group>

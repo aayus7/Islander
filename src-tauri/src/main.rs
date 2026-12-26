@@ -295,6 +295,10 @@ pub(crate) fn log_line(msg: String) {
 /// It stays on this PC. Kept short: past 200 KB it starts over.
 #[tauri::command]
 fn perf_note(app: AppHandle, msg: String) {
+    write_perf(&app, &msg);
+}
+
+pub(crate) fn write_perf(app: &AppHandle, msg: &str) {
     use std::io::Write;
     let Ok(dir) = app.path().app_config_dir() else { return };
     let path = dir.join("perf.log");

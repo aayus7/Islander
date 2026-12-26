@@ -38,7 +38,7 @@ import { recActive, useScreenRec } from "../lib/screenrec";
 import { SIDE, MediaCompactV, ClockCompactV, DownloadCompactV, HudV, RecCompactV } from "./SidePill";
 import type { Dock, DockAlong } from "../settings-types";
 import { pinsPageOpen } from "./modules/Controls";
-import { clearGlassFrames, LiquidGlass, warmGlass } from "./Glass";
+import { clearGlassFrames, glassAge, LiquidGlass, warmGlass } from "./Glass";
 
 /* ---------------- Geometry ---------------- */
 
@@ -1185,7 +1185,15 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         bridge.glassUpdate(rect());
       }
     });
-    const settle = setInterval(() => bridge.glassUpdate(rect()), 250);
+    // The app sends a picture at least once a second. None for two: ask it to start again.
+    let asked = performance.now();
+    const settle = setInterval(() => {
+      const now = performance.now();
+      if (now - asked > 2000 && glassAge() > 2000) {
+        asked = now;
+        bridge.glassStart(rect());
+      } else bridge.glassUpdate(rect());
+    }, 250);
     return () => {
       un();
       clearInterval(settle);

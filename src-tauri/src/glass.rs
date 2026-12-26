@@ -111,12 +111,19 @@ mod imp {
         });
     }
 
+    /// Worth knowing about in a release build too: a line in perf.log (stays on this PC).
+    fn note(app: &AppHandle, what: &str) {
+        crate::log_line(format!("glass: {what}"));
+        crate::write_perf(app, &format!("glass: {what}"));
+    }
+
     fn worker(app: AppHandle) {
         // The magnifier lives on this thread (its window must be used where it was made).
         let island = app.get_webview_window("island").and_then(|w| w.hwnd().ok()).map(|h| windows::Win32::Foundation::HWND(h.0 as _));
         let mut mag: Option<mag::Mag> = None;
         let mut mag_ok = island.is_some();
         let mut shown = false;
+        let mut retries = 8u32;
         let _ = THREAD.set(std::thread::current());
         loop {
             if !RUNNING.load(Ordering::SeqCst) {
@@ -142,6 +149,16 @@ mod imp {
             let mut last_avg: Option<u32> = None;
             let mut held = 0u32;
             let mut trace = String::new();
+            // Frames in a row the magnifier didn't deliver, and since when.
+            let mut missed = 0u32;
+            let mut missing_since = Instant::now();
+            // It gave up during an earlier opening: give it another go now (a few times). What
+            // went wrong then, such as everything still starting up, is usually over.
+            if !mag_ok && retries > 0 && island.is_some() {
+                retries -= 1;
+                mag_ok = true;
+                note(&app, "trying the magnifier again");
+            }
             while RUNNING.load(Ordering::SeqCst) && GEN.load(Ordering::SeqCst) == gen {
                 let t0 = Instant::now();
                 // Same size as capture_mag grabs: as wide as the panel, and as tall as it is wide
@@ -161,6 +178,7 @@ mod imp {
                 };
                 let frame = match got {
                     Some(Some(f)) => {
+                        missed = 0;
                         if !said {
                             said = true;
                             crate::log_line(format!("glass: magnifier capture (island stays visible to recorders), avg brightness {}", f.2));
@@ -181,22 +199,33 @@ mod imp {
                             Some((f.0, f.1))
                         }
                     }
-                    Some(None) if !shown => {
-                        crate::log_line(format!("glass: magnifier gave no frame ({}); retrying with its window shown invisibly", mag::seen()));
-                        shown = true;
-                        if let Some(m) = &mag {
-                            m.show_invisibly();
-                        }
-                        None
-                    }
+                    // No frame. That happens now and then, most of all while the PC or the app
+                    // is only just starting: keep trying for a few seconds, with its window shown
+                    // invisibly (some Windows versions need that) and then with a new magnifier.
+                    // (Two misses in a row used to be enough to give up on it until the next
+                    // restart, which left the glass looking different the whole time.)
                     Some(None) => {
-                        // Not working on this PC: fall back to hiding the island from capture.
-                        crate::log_line(format!("glass: magnifier still gave no frame ({}), falling back to capture exclusion", mag::seen()));
-                        mag = None;
-                        mag_ok = false;
-                        said = true;
-                        if let Some(win) = app.get_webview_window("island") {
-                            crate::win::set_capture_excluded(&win, true);
+                        if missed == 0 {
+                            missing_since = Instant::now();
+                        }
+                        missed += 1;
+                        if missed == 3 && !shown {
+                            shown = true;
+                            crate::log_line(format!("glass: magnifier gave no frame ({}); retrying with its window shown invisibly", mag::seen()));
+                            if let Some(m) = &mag {
+                                m.show_invisibly();
+                            }
+                        } else if missed == 25 {
+                            mag = None; // made anew on the next round
+                        } else if missed > 60 && missing_since.elapsed() > Duration::from_secs(3) {
+                            // Not working right now: hide the island from capture instead.
+                            note(&app, &format!("magnifier gave no frames for 3 s ({}), using capture exclusion", mag::seen()));
+                            mag = None;
+                            mag_ok = false;
+                            said = true;
+                            if let Some(win) = app.get_webview_window("island") {
+                                crate::win::set_capture_excluded(&win, true);
+                            }
                         }
                         None
                     }

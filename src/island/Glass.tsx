@@ -11,7 +11,7 @@
 // backdrop-filter, which works there because the wallpaper is part of the same page.
 
 import { animate, motion, useMotionValue, type MotionValue } from "motion/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { bridge } from "../bridge";
 import { appleSpring } from "../lib/springs";
 
@@ -26,11 +26,15 @@ let version = 0;
 let listening = false;
 let pending: string | null = null;
 let decoding = false;
+let lastFrame = 0;
+/** Milliseconds since the last picture arrived from the app (it sends at least one a second). */
+export const glassAge = () => performance.now() - lastFrame;
 
 function startFrames() {
   if (listening) return;
   listening = true;
   bridge.onGlassFrame((url) => {
+    lastFrame = performance.now();
     pending = url;
     pump();
   });
@@ -268,12 +272,30 @@ export function LiquidGlass({ width, height, radius, clearFrom, maxHeight, tintT
     return () => a.stop();
   }, [amount]);
 
+  // Bumped to start over on a fresh canvas when the graphics driver took this one away (or
+  // couldn't give one yet): that happens around start-up and after a driver reset, and the panel
+  // used to stay without its glass from then on.
+  const [round, setRound] = useState(0);
   useEffect(() => {
     if (!native) return;
     startFrames();
     const cv = canvas.current!;
+    let again = 0;
+    const startOver = () => {
+      clearTimeout(again);
+      if (round < 6) again = window.setTimeout(() => setRound((n) => n + 1), 250 * (round + 1));
+    };
     const gl = cv.getContext("webgl2", { premultipliedAlpha: true, antialias: false, alpha: false });
-    if (!gl) return;
+    if (!gl) {
+      startOver();
+      return () => clearTimeout(again);
+    }
+    const opened = performance.now();
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      startOver();
+    };
+    cv.addEventListener("webglcontextlost", onLost);
     const pDown = program(gl, DOWN), pUp = program(gl, UP), pMain = program(gl, FRAG);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -364,8 +386,9 @@ export function LiquidGlass({ width, height, radius, clearFrom, maxHeight, tintT
       const k = amount.get();
       const dpr = window.devicePixelRatio || 1;
       // No live picture yet: stay invisible (the island's own black shows) instead of
-      // flashing a placeholder for the first few frames.
-      const vis = latest ? "1" : "0";
+      // flashing a placeholder for the first few frames. If none comes, a dark panel it is,
+      // rather than text floating over nothing.
+      const vis = latest || performance.now() - opened > 500 ? "1" : "0";
       if (cv.style.opacity !== vis) cv.style.opacity = vis;
       const key = `${w}x${h}x${r}x${cf}x${dpr}x${tt}x${tb}x${k.toFixed(3)}`;
       if (key === lastKey && seen === version) return; // nothing changed: skip the GPU work
@@ -403,9 +426,13 @@ export function LiquidGlass({ width, height, radius, clearFrom, maxHeight, tintT
     draw();
     return () => {
       cancelAnimationFrame(raf);
+      clearTimeout(again);
+      cv.removeEventListener("webglcontextlost", onLost);
       freeLevels();
+      // Hand it back now: a browser only allows so many at once, and takes them back late.
+      gl.getExtension("WEBGL_lose_context")?.loseContext();
     };
-  }, [native, height, radius, amount]);
+  }, [native, height, radius, amount, round]);
 
   void maxHeight;
   if (!native) {
@@ -417,5 +444,5 @@ export function LiquidGlass({ width, height, radius, clearFrom, maxHeight, tintT
       />
     );
   }
-  return <motion.canvas ref={canvas} className="glass-canvas" style={{ width, height }} />;
+  return <motion.canvas key={round} ref={canvas} className="glass-canvas" style={{ width, height }} />;
 }

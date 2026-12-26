@@ -1570,11 +1570,14 @@ function frameShift(o: { x: number; y: number }, w: number) {
 function useSettled(value: number, place: string, spring: SpringSet["expand"]) {
   const mv = useMotionValue(value);
   const at = useRef(place);
+  // Done while rendering, not in an effect: Motion re-subscribes the values computed from this
+  // one after each render, and a change made in between would never reach them.
+  if (at.current !== place) {
+    at.current = place;
+    mv.jump(value);
+  }
   useLayoutEffect(() => {
-    if (at.current !== place) {
-      at.current = place;
-      mv.jump(value);
-    } else if (mv.get() !== value) animate(mv, value, spring);
+    if (mv.get() !== value) animate(mv, value, spring);
   }, [value, place]); // eslint-disable-line react-hooks/exhaustive-deps
   return mv;
 }

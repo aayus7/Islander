@@ -7,6 +7,7 @@ import { useSettings } from "../lib/settings";
 import { NumericText } from "./modules/ui";
 import { Artwork, useArtAspect, useArtSize, useBlurred, gradientStops, readableOn, visibleOnBlack, Marquee, NoteIcon, PauseIcon, PlayIcon, SkipIcon, Waveform } from "./parts";
 import { useHiRes } from "../lib/hires";
+import { usePointerOver } from "../lib/usePointerOver";
 
 /* ---------- Compact: art on the left, waveform on the right ---------- */
 
@@ -1036,17 +1037,21 @@ function SymbolSwap({ k, children }: { k: string; children: React.ReactNode }) {
   );
 }
 
-function CtrlButton({ children, onClick, disabled, big }: { children: React.ReactNode; onClick(): void; disabled?: boolean; big?: boolean }) {
+export function CtrlButton({ children, onClick, disabled, big }: { children: React.ReactNode; onClick(): void; disabled?: boolean; big?: boolean }) {
   const { springs } = useSettings();
   const s = big ? 46 : 40;
+  const ref = useRef<HTMLButtonElement>(null);
+  const over = usePointerOver(ref);
   return (
     <motion.button
+      ref={ref}
       className="ctrl"
       disabled={disabled}
-      style={{ width: s, height: s, backgroundColor: "rgba(255,255,255,0)" }}
+      style={{ width: s, height: s }}
+      initial={false}
       // Hover: a soft round highlight fades in behind the symbol and it lifts a little
       // (like the media controls on macOS); pressing squeezes it.
-      whileHover={disabled ? undefined : { scale: 1.07, backgroundColor: "rgba(255,255,255,0.11)" }}
+      animate={over && !disabled ? { scale: 1.07, backgroundColor: "rgba(255,255,255,0.11)" } : { scale: 1, backgroundColor: "rgba(255,255,255,0)" }}
       whileTap={disabled ? undefined : { scale: 0.84, backgroundColor: "rgba(255,255,255,0.18)" }}
       transition={springs.press}
       onClick={(e) => {

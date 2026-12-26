@@ -37,6 +37,7 @@ button { font: inherit; color: inherit; }
   contain: layout style;
 }
 
+.settled { position: absolute; top: 0; left: 0; width: 100%; }
 .content {
   position: absolute;
   top: 0; left: 0; width: 100%;

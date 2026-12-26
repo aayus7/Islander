@@ -1,7 +1,7 @@
 import { whenIdle } from "../lib/blur";
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, useTransform, type MotionValue } from "motion/react";
 import { getSvgPath } from "figma-squircle";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { bridge, type MediaAction, type MediaSession } from "../bridge";
 import { useSettings } from "../lib/settings";
 import type { SpringSet } from "../lib/springs";
@@ -844,12 +844,16 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   const h = useMotionValue(target.h);
   const r = useMotionValue(target.r);
   const prevArea = useRef(target.w * target.h);
+  // The spring for this change of shape; everything that moves along with it uses the same.
+  const shapeSpring = useRef(springs.expand);
+  if (movingRef.current) shapeSpring.current = CALM as typeof springs.expand;
+  else if (target.w * target.h !== prevArea.current) shapeSpring.current = target.w * target.h > prevArea.current ? springs.expand : springs.collapse;
 
   useEffect(() => {
     const area = target.w * target.h;
     // While it's held/moved, shape changes glide without any bounce (a bouncing shape
     // under your cursor reads as a glitch); otherwise the usual springs.
-    const sp = movingRef.current ? CALM : area >= prevArea.current ? springs.expand : springs.collapse;
+    const sp = shapeSpring.current;
     prevArea.current = area;
     // animate() on a moving value keeps its velocity → smooth retargeting.
     animate(w, target.w, sp);
@@ -922,6 +926,10 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   // At the bottom end of a side edge, leave room for the bubbles under the pill.
   const below = dock === "bottom" ? 0 : dockSpace || (side && along === "end" ? STEP * bubbleCount : 0);
   const above = dock === "bottom" ? dockSpace : 0;
+  // On a side edge that room moves the island up a little: it glides there with the same
+  // spring as the shape (it used to jump the whole way in one frame on opening and closing).
+  const place = `${dock}/${along}`;
+  const belowMv = useSettled(below, place, shapeSpring.current);
 
   /* ---- where the island sits in its window (follows the shape as it morphs) ---- */
   // While it's being moved the island floats in the middle of its window (the window
@@ -934,21 +942,30 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   const dragY = useMotionValue(0);
   const landX = useMotionValue(0);
   const landY = useMotionValue(0);
+  // Where the frame sits for the shape as it is right now…
+  const dockedX = useTransform(() => frameShift(islandOrigin(dock, along, w.get(), h.get(), belowMv.get(), above), w.get()).x);
+  const dockedY = useTransform(() => frameShift(islandOrigin(dock, along, w.get(), h.get(), belowMv.get(), above), w.get()).y);
   const shiftX = useTransform(() => {
     if (dragOn.get()) return dragX.get() - (FRAME_X + FRAME_W / 2);
-    return islandOrigin(dock, along, w.get(), h.get(), below, above).x - (FRAME_X + (FRAME_W - w.get()) / 2) + landX.get();
+    return dockedX.get() + landX.get();
   });
   const shiftY = useTransform(() => {
     if (dragOn.get()) return dragY.get() - h.get() / 2 - TOP;
-    return islandOrigin(dock, along, w.get(), h.get(), below, above).y - TOP + landY.get();
+    return dockedY.get() + landY.get();
   });
   const origin = islandOrigin(dock, along, target.w, target.h, below, above);
-  const dockRef = useRef({ dock, along, below, above });
-  dockRef.current = { dock, along, below, above };
+  // …and where it will sit once the shape has settled. At top centre the two are the same:
+  // a page appears in its final spot and the island opens around it. On the other edges the
+  // frame travels while the shape grows, so whatever is inside is held at its final spot
+  // (see Settled) instead of being dragged along: the same feel on every edge.
+  const rest = frameShift(origin, target.w);
+  const settled = { rest, place, spring: shapeSpring.current, dockedX, dockedY, free: dragOn };
+  const dockRef = useRef({ dock, along, above });
+  dockRef.current = { dock, along, above };
   /** Pin the island's current centre for the move and tell the backend (it keeps that
    *  point under the cursor). Called the moment it's picked up. */
   const pinForMove = () => {
-    const o = islandOrigin(dock, along, w.get(), h.get(), below, above);
+    const o = islandOrigin(dock, along, w.get(), h.get(), belowMv.get(), above);
     const cx = o.x + w.get() / 2;
     const cy = o.y + h.get() / 2;
     dragX.set(cx);
@@ -972,7 +989,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         // The window has just jumped to its spot: start the island where it was on
         // screen (x, y = its centre in the new window), then spring it home.
         const d = dockRef.current;
-        const o = islandOrigin(d.dock, d.along, w.get(), h.get(), d.below, d.above);
+        const o = islandOrigin(d.dock, d.along, w.get(), h.get(), belowMv.get(), d.above);
         dragOn.set(0);
         landX.set(x - (o.x + w.get() / 2));
         landY.set(y - (o.y + h.get() / 2));
@@ -1098,7 +1115,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     if (!glassOn) return;
     const s = sizeScale;
     const rect = () => {
-      const o = islandOrigin(dock, along, AI_W, Math.max(h.get(), AI_BAR_H), 0, 0);
+      const o = islandOrigin(dock, along, AI_W, Math.max(h.get(), AI_BAR_H), belowMv.get(), 0);
       return { x: o.x * s, y: o.y * s, w: AI_W * s, h: Math.max(h.get(), AI_BAR_H) * s };
     };
     bridge.glassStart(rect());
@@ -1282,7 +1299,15 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
 
       <motion.div
         className="island"
-        style={{ width: FRAME_W, height: FRAME_H, marginLeft: -FRAME_W / 2, top: TOP, clipPath: clip }}
+        style={{
+          width: FRAME_W,
+          height: FRAME_H,
+          marginLeft: -FRAME_W / 2,
+          top: TOP,
+          clipPath: clip,
+          // Pressing and lifting scale it around the pill's middle, whichever way it stands.
+          transformOrigin: `50% ${side ? target.h / 2 : dock === "bottom" ? target.h - 18 : 18}px`,
+        }}
         initial={false}
         animate={{
           backgroundColor: mode === "ai" && !aiThinking ? "rgba(0,0,0,0)" : fill,
@@ -1334,8 +1359,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       >
         <AnimatePresence>
           {mode === "ai" && !aiThinking && (
+            <Settled key="glass" {...settled} onlyX>
             <motion.div
-              key="glass"
               className="glass-layer"
               style={{ left: (FRAME_W - AI_W) / 2 }}
               initial={{ opacity: 0 }}
@@ -1352,6 +1377,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
                 maxHeight={FRAME_H}
               />
             </motion.div>
+            </Settled>
           )}
         </AnimatePresence>
 
@@ -1376,8 +1402,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         </motion.svg>
 
         <AnimatePresence initial={false} custom={dir}>
+          <Settled key={vertical ? `${contentKey}:v` : contentKey} {...settled}>
           <motion.div
-            key={vertical ? `${contentKey}:v` : contentKey}
             className="content"
             custom={dir}
             variants={contentVariants}
@@ -1439,6 +1465,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
             {mode === "ai" && aiThinking && <AiThinking />}
             {mode === "ai" && !aiThinking && <AiPanel width={AI_W} active={aiSticky} onActivate={activateAi} onShape={onAiShape} onClose={closeAi} />}
           </motion.div>
+          </Settled>
         </AnimatePresence>
 
       </motion.div>
@@ -1493,11 +1520,12 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       {/* Tab dock: one icon per tab under the open island (click, hover, drag to rearrange). */}
       <AnimatePresence>
         {(expanded || aiSticky) && !aiThinking && mode !== "incoming" && mode !== "banner" && TABS.length > 1 && (
+          <Settled key="dock" {...settled} onlyX front>
           <TabDock
-            key="dock"
             tabs={TABS}
             active={tab}
             top={dockTop}
+            over={dock === "bottom"}
             fill={fill}
             onSelect={(t) => {
               if (recOn) setRecBrowse(true);
@@ -1516,6 +1544,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
             onReorder={(order) => update({ modules: order.filter((t): t is ModuleId => t !== "downloads") })}
             onWheel={(e) => flickTab(e)}
           />
+          </Settled>
         )}
       </AnimatePresence>
 
@@ -1527,6 +1556,58 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       {settings.privacyDots && !side && <PrivacyDots islandW={w} islandH={h} bubbles={inRow ? bubbleCount : Math.min(bubbleCount, 1)} flip={along === "end"} centered={mode === "idle" && !tucked} attached={attached} />}
       </motion.div>
     </div>
+  );
+}
+
+/* ---------------- Held in place while the shape moves ---------------- */
+
+/** How far the frame is shifted from its own spot when the island (width w) is at `o`. */
+function frameShift(o: { x: number; y: number }, w: number) {
+  return { x: o.x - (FRAME_X + (FRAME_W - w) / 2), y: o.y - TOP };
+}
+
+/** Springs to `value` when it changes; on another edge of the screen it starts there. */
+function useSettled(value: number, place: string, spring: SpringSet["expand"]) {
+  const mv = useMotionValue(value);
+  const at = useRef(place);
+  useLayoutEffect(() => {
+    if (at.current !== place) {
+      at.current = place;
+      mv.jump(value);
+    } else if (mv.get() !== value) animate(mv, value, spring);
+  }, [value, place]); // eslint-disable-line react-hooks/exhaustive-deps
+  return mv;
+}
+
+interface SettledProps {
+  /** The frame's shift once the shape has settled. */
+  rest: { x: number; y: number };
+  place: string;
+  spring: SpringSet["expand"];
+  /** Its shift right now. */
+  dockedX: MotionValue<number>;
+  dockedY: MotionValue<number>;
+  /** 1 while the island is carried around: then things simply ride along. */
+  free: MotionValue<number>;
+}
+
+/** What to add inside the moving frame to stay at the settled spot. */
+function useSettledOffset({ rest, place, spring, dockedX, dockedY, free }: SettledProps) {
+  const ax = useSettled(rest.x, place, spring);
+  const ay = useSettled(rest.y, place, spring);
+  const x = useTransform(() => (free.get() ? 0 : ax.get() - dockedX.get()));
+  const y = useTransform(() => (free.get() ? 0 : ay.get() - dockedY.get()));
+  return { x, y };
+}
+
+/** A page of the island, held at the spot where it belongs once the shape has settled. One
+ *  that's leaving keeps the spot it had (AnimatePresence stops updating it). */
+function Settled({ children, onlyX, front, ...p }: SettledProps & { children: ReactNode; onlyX?: boolean; front?: boolean }) {
+  const { x, y } = useSettledOffset(p);
+  return (
+    <motion.div className="settled" style={{ x, y: onlyX ? 0 : y, zIndex: front ? 3 : undefined }}>
+      {children}
+    </motion.div>
   );
 }
 

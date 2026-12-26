@@ -30,6 +30,7 @@ export function TabDock({
   tabs,
   active,
   top,
+  over = false,
   fill,
   onSelect,
   onReorder,
@@ -38,6 +39,8 @@ export function TabDock({
   tabs: ModuleId[];
   active: ModuleId;
   top: MotionValue<number>;
+  /** It floats above the island (docked at the bottom), so it comes up out of it. */
+  over?: boolean;
   fill: string;
   onSelect(t: ModuleId): void;
   onReorder(order: ModuleId[]): void;
@@ -62,9 +65,9 @@ export function TabDock({
     <motion.div
       className="dock-wrap"
       style={{ top }}
-      initial={{ opacity: 0, y: -12, scale: 0.86 }}
+      initial={{ opacity: 0, y: over ? 12 : -12, scale: 0.86 }}
       animate={{ opacity: 1, y: 0, scale: 1, transition: { type: "spring", stiffness: 420, damping: 30, delay: 0.08 } }}
-      exit={{ opacity: 0, y: -10, scale: 0.9, transition: { duration: 0.14 } }}
+      exit={{ opacity: 0, y: over ? 10 : -10, scale: 0.9, transition: { duration: 0.14 } }}
       onPointerLeave={() => setHover(null)}
       onWheel={(e) => {
         e.stopPropagation();

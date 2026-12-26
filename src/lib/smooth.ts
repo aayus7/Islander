@@ -1,5 +1,54 @@
 // Small helpers that keep the first opening as smooth as the later ones.
+import { cancelFrame, frame, type MotionValue } from "motion/react";
+import { useEffect, useRef } from "react";
 import { send } from "./native";
+
+/* ---- when the screen freezes ----
+ * Animations run on the clock. When nothing reaches the screen for a moment (the graphics driver
+ * preparing something it draws for the first time, a busy PC) the clock runs on, and once the
+ * picture is back the animation is over: the island was suddenly just there. So while these
+ * values are animating, watch the time between frames: after a gap, `again` puts them back to
+ * what was last on screen, before this frame is drawn, and they carry on from there. */
+const FREEZE = 90; // ms
+export function useFreezeGuard(values: MotionValue<number>[], again: (from: number[], speed: number[]) => void) {
+  const cb = useRef(again);
+  cb.current = again;
+  const mvs = useRef(values);
+  useEffect(() => {
+    const vs = mvs.current;
+    let last = 0;
+    let shown: number[] = [];
+    let speed: number[] = [];
+    let on = false;
+    const keep = () => {
+      shown = vs.map((v) => v.get());
+      speed = vs.map((v) => v.getVelocity());
+    };
+    // (Runs after the values have moved for this frame and before it's drawn.)
+    const check = ({ timestamp }: { timestamp: number }) => {
+      if (timestamp - last > FREEZE) cb.current(shown, speed);
+      last = timestamp;
+      if (vs.some((v) => v.isAnimating())) keep();
+      else {
+        cancelFrame(check);
+        on = false;
+      }
+    };
+    const offs = vs.map((v) =>
+      v.on("animationStart", () => {
+        if (on) return;
+        on = true;
+        last = performance.now();
+        keep();
+        frame.preRender(check, true);
+      }),
+    );
+    return () => {
+      offs.forEach((f) => f());
+      cancelFrame(check);
+    };
+  }, []);
+}
 
 /* ---- waking up ----
  * With nothing moving, the island draws no frames at all, and after a while everything it

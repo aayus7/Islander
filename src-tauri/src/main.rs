@@ -435,6 +435,11 @@ fn main() {
         takeover::restore_from_backup_file();
         return;
     }
+    // Started by the installer: start again the ordinary way.
+    #[cfg(all(windows, not(debug_assertions)))]
+    if win::restarted_from_installer() {
+        return;
+    }
     // If anything ever crashes, leave a note explaining why (crash.log next to settings.json,
     // plus a crash dump for Windows-level crashes).
     crashlog::init();

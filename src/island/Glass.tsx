@@ -429,8 +429,9 @@ export function LiquidGlass({ width, height, radius, clearFrom, maxHeight, tintT
       clearTimeout(again);
       cv.removeEventListener("webglcontextlost", onLost);
       freeLevels();
-      // Hand it back now: a browser only allows so many at once, and takes them back late.
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
+      // Hand it back: a browser only allows so many at once, and takes them back late. (Not
+      // right now, though: the island is usually still shrinking.)
+      window.setTimeout(() => gl.getExtension("WEBGL_lose_context")?.loseContext(), 1500);
     };
   }, [native, height, radius, amount, round]);
 

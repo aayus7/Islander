@@ -69,6 +69,49 @@ pub fn set_page_memory_low(win: &tauri::WebviewWindow, low: bool) {
     });
 }
 
+/// A program an installer starts inherits the installer's surroundings: Windows runs setup
+/// programs, and whatever they start, in a compatibility mode. Things behave subtly
+/// differently in there (the glass's screen capture didn't leave the island out, on the first
+/// run after installing or updating, and only then). So that first run has Explorer start
+/// Islander again, exactly as if you'd opened it yourself, and ends. True: that's been done.
+#[allow(dead_code)]
+pub fn restarted_from_installer() -> bool {
+    use std::time::Duration;
+    let from_setup = parent_exe().is_some_and(|n| n.contains("setup") || n.contains("install"));
+    if !from_setup && std::env::var_os("__COMPAT_LAYER").is_none() {
+        return false;
+    }
+    // Once only, whatever happens: never go round in circles.
+    let mark = std::env::temp_dir().join("islander-restarted");
+    let recent = std::fs::metadata(&mark).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e < Duration::from_secs(60));
+    if recent || std::fs::write(&mark, b"").is_err() {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else { return false };
+    std::process::Command::new("explorer.exe").arg(exe).env_remove("__COMPAT_LAYER").spawn().is_ok()
+}
+
+/// The file name of the program that started this one, in lower case.
+fn parent_exe() -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut all: Vec<(u32, u32, String)> = Vec::with_capacity(400);
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+            all.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase()));
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        let me = std::process::id();
+        let parent = all.iter().find(|p| p.0 == me)?.1;
+        all.into_iter().find(|p| p.0 == parent).map(|p| p.2)
+    }
+}
+
 /// The island is never the active window, and Windows may run programs that aren't at
 /// reduced speed (slower cores, lower clocks), most of all on battery. Its animations then
 /// have to run while the processor is being held back. Opt out, for Islander and for the

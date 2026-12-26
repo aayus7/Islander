@@ -22,9 +22,47 @@ pub fn bgra_to_jpeg_data_url(bgra: &[u8], w: u16, h: u16, quality: u8) -> Option
     Some(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(&out)))
 }
 
+/// Did the capture film the island itself? `screen` is the real screen (island included) and
+/// `glass` what the magnifier delivered for the same spot, same size, BGRA. The magnifier is
+/// told to leave the island out, so the two must differ wherever the panel is. Some(true): it's
+/// the same picture, island and all. None: can't tell.
+#[allow(dead_code)]
+pub fn films_itself(screen: &[u8], glass: &[u8]) -> Option<bool> {
+    if screen.len() != glass.len() || screen.len() < 400 {
+        return None;
+    }
+    let luma = |p: &[u8]| (p[0] as i32 + 2 * p[1] as i32 + p[2] as i32) / 4;
+    let n = (screen.len() / 4) as i64;
+    let mean = (screen.chunks_exact(4).map(|p| luma(p) as i64).sum::<i64>() / n) as i32;
+    // Pixels that stand out in the panel (its text, its edge), and how many of them, and of
+    // all pixels, are different behind it.
+    let (mut marks, mut marks_differ, mut differ) = (0i64, 0i64, 0i64);
+    for (a, b) in screen.chunks_exact(4).zip(glass.chunks_exact(4)) {
+        let off = (luma(a) - luma(b)).abs() > 24;
+        differ += off as i64;
+        if (luma(a) - mean).abs() > 40 {
+            marks += 1;
+            marks_differ += off as i64;
+        }
+    }
+    if differ * 100 > n * 6 {
+        return Some(false);
+    }
+    if marks * 400 < n {
+        return None; // nothing to go by
+    }
+    if marks_differ * 100 < marks * 20 {
+        Some(true)
+    } else if marks_differ * 100 > marks * 50 {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 #[cfg(windows)]
 mod imp {
-    use super::bgra_to_jpeg_data_url;
+    use super::{bgra_to_jpeg_data_url, films_itself};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
@@ -86,8 +124,6 @@ mod imp {
     }
 
     const FPS: u64 = 24;
-    /// Captured at half resolution: it's going to be blurred anyway.
-    const SCALE: f64 = 0.5;
 
     pub fn start(app: AppHandle, x: f64, y: f64, w: f64, h: f64) {
         *RECT.lock().unwrap() = (x, y, w, h);
@@ -124,6 +160,8 @@ mod imp {
         let mut mag_ok = island.is_some();
         let mut shown = false;
         let mut retries = 8u32;
+        // How often the capture turned out to show the island itself.
+        let mut leaks = 0u32;
         let _ = THREAD.set(std::thread::current());
         loop {
             if !RUNNING.load(Ordering::SeqCst) {
@@ -159,6 +197,14 @@ mod imp {
                 mag_ok = true;
                 note(&app, "trying the magnifier again");
             }
+            // Told again on every opening which window to leave out.
+            if let (Some(m), Some(i)) = (&mag, island) {
+                m.leave_out(i);
+            }
+            // When to look next whether it really does (None: it does).
+            let mut look = Some(started + Duration::from_millis(350));
+            let mut looks = 0u32;
+            let mut suspect = false;
             while RUNNING.load(Ordering::SeqCst) && GEN.load(Ordering::SeqCst) == gen {
                 let t0 = Instant::now();
                 // Same size as capture_mag grabs: as wide as the panel, and as tall as it is wide
@@ -196,7 +242,50 @@ mod imp {
                         } else {
                             held = 0;
                             last_avg = Some(f.2);
-                            Some((f.0, f.1))
+                            // Windows has been seen ignoring the "leave this window out" (on the
+                            // first run after installing): the glass then shows the island in
+                            // itself, over and over, as a dark smear. Compare with the real
+                            // screen, while the island is really open on it.
+                            let on_screen = crate::HOVERING.load(Ordering::Relaxed) || app.state::<crate::St>().hold.load(Ordering::Relaxed);
+                            let mut itself = false;
+                            if on_screen && look.is_some_and(|t| Instant::now() >= t) {
+                                looks += 1;
+                                look = (looks < 12).then(|| Instant::now() + Duration::from_millis(450));
+                                match screen_half(&app).and_then(|(s, _, _)| films_itself(&s, &f.3)) {
+                                    // Twice in a row, to be sure.
+                                    Some(true) if suspect => itself = true,
+                                    Some(true) => {
+                                        suspect = true;
+                                        look = Some(Instant::now() + Duration::from_millis(120));
+                                    }
+                                    Some(false) => look = None,
+                                    None => suspect = false,
+                                }
+                            }
+                            if itself {
+                                suspect = false;
+                                leaks += 1;
+                                if leaks < 3 {
+                                    note(&app, "the capture shows the island itself; making a new magnifier");
+                                    mag = None;
+                                    look = Some(Instant::now() + Duration::from_millis(200));
+                                } else {
+                                    // Hidden from captures it can't film itself. (Screen
+                                    // recordings then don't show the island either, until the
+                                    // next start.)
+                                    note(&app, "still shows itself, using capture exclusion");
+                                    mag = None;
+                                    mag_ok = false;
+                                    retries = 0;
+                                    said = true;
+                                    if let Some(win) = app.get_webview_window("island") {
+                                        crate::win::set_capture_excluded(&win, true);
+                                    }
+                                }
+                                None
+                            } else {
+                                Some((f.0, f.1))
+                            }
                         }
                     }
                     // No frame. That happens now and then, most of all while the PC or the app
@@ -297,7 +386,7 @@ mod imp {
     }
 
     /// Via the magnifier (island left out). Returns (jpeg data URL, signature, avg brightness).
-    fn capture_mag(app: &AppHandle, m: &mag::Mag) -> Option<(String, u64, u32)> {
+    fn capture_mag(app: &AppHandle, m: &mag::Mag) -> Option<(String, u64, u32, Vec<u8>)> {
         let (sx, sy, sw, sh) = area(app)?;
         // Always grab the same size: the tallest the panel can get (it's as tall as it is wide),
         // then use only the rows the panel covers right now. Resizing the magnifier while the
@@ -323,7 +412,7 @@ mod imp {
         let n = (px.len() / 4).max(1) as u64;
         let avg = (px.chunks(4).map(|p| (p[0] as u64 + p[1] as u64 + p[2] as u64) / 3).sum::<u64>() / n) as u32;
         let url = bgra_to_jpeg_data_url(&px, dw as u16, dh as u16, 72)?;
-        Some((url, sig, avg))
+        Some((url, sig, avg, px))
     }
 
     /// Screen capture that leaves one window out (Windows' Magnification API, the same
@@ -420,12 +509,17 @@ mod imp {
                     if !MagSetImageScalingCallback(mag, Some(on_frame)).as_bool() {
                         return None;
                     }
-                    let mut list = [exclude];
-                    if !MagSetWindowFilterList(mag, MW_FILTERMODE_EXCLUDE, 1, list.as_mut_ptr()).as_bool() {
+                    if !me.leave_out(exclude) {
                         return None;
                     }
                     Some(me)
                 }
+            }
+
+            /// The window the pictures are to be without.
+            pub fn leave_out(&self, window: HWND) -> bool {
+                let mut list = [window];
+                unsafe { MagSetWindowFilterList(self.mag, MW_FILTERMODE_EXCLUDE, 1, list.as_mut_ptr()).as_bool() }
             }
 
             /// One frame of the screen area (physical px), without the excluded window.
@@ -476,19 +570,18 @@ mod imp {
 
     /// Returns (jpeg data URL, cheap content signature).
     fn capture(app: &AppHandle) -> Option<(String, u64)> {
-        let win = app.get_webview_window("island")?;
-        let origin = win.outer_position().ok()?;
-        let scale = win.scale_factor().ok()?;
-        let (x, y, w, h) = *RECT.lock().unwrap();
-        let sx = origin.x + (x * scale).round() as i32;
-        let sy = origin.y + (y * scale).round() as i32;
-        let sw = (w * scale).round() as i32;
-        let sh = (h * scale).round() as i32;
-        if sw < 4 || sh < 4 {
-            return None;
-        }
-        let dw = ((sw as f64) * SCALE).round().max(2.0) as i32;
-        let dh = ((sh as f64) * SCALE).round().max(2.0) as i32;
+        let (px, dw, dh) = screen_half(app)?;
+        // Signature: sample every 97th byte.
+        let sig = px.iter().step_by(97).fold(1469598103934665603u64, |h, &b| (h ^ b as u64).wrapping_mul(1099511628211));
+        let url = bgra_to_jpeg_data_url(&px, dw as u16, dh as u16, 72)?;
+        Some((url, sig))
+    }
+
+    /// The screen under the panel as it is, at half size: (BGRA, width, height).
+    fn screen_half(app: &AppHandle) -> Option<(Vec<u8>, i32, i32)> {
+        let (sx, sy, sw, sh) = area(app)?;
+        // (The same rounding as capture_mag, so the two can be compared.)
+        let (dw, dh) = ((sw / 2).max(2), (sh / 2).max(2));
 
         unsafe {
             let screen = GetDC(None);
@@ -527,10 +620,7 @@ mod imp {
             for p in px.chunks_mut(4) {
                 p[3] = 255;
             }
-            // Signature: sample every 97th byte.
-            let sig = px.iter().step_by(97).fold(1469598103934665603u64, |h, &b| (h ^ b as u64).wrapping_mul(1099511628211));
-            let url = bgra_to_jpeg_data_url(&px, dw as u16, dh as u16, 72)?;
-            Some((url, sig))
+            Some((px, dw, dh))
         }
     }
 }

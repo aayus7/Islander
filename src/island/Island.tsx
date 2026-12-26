@@ -1,6 +1,7 @@
+import { } from "../lib/springs";
 import { flushSync } from "react-dom";
 import { whenIdle } from "../lib/blur";
-import { afterCleanUp, timeOpening, wakeUp } from "../lib/smooth";
+import { afterCleanUp, timeOpening, useFreezeGuard, wakeUp } from "../lib/smooth";
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, useTransform, type MotionValue } from "motion/react";
 import { getSvgPath } from "figma-squircle";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -107,7 +108,7 @@ const AI_W = 440;
 type Tab = ModuleId | "downloads";
 type WarmTab = Exclude<Tab, "ai">;
 // Panels with canvases or many layers: kept mounted a few frames longer while warming up.
-const HEAVY = new Set<string>(["media", "weather", "controls", "today", "dock", "ai"]);
+const HEAVY = new Set<string>(["media", "weather", "controls", "today", "dock", "ai", "think"]);
 
 interface Size { w: number; h: number; r: number }
 
@@ -360,7 +361,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
    * first hover made the first open stutter. Right after launch we mount every panel once in an
    * invisible layer (one per frame or two), run the same blur/scale entrance on it, then drop it,
    * so the real first hover is as smooth as the hundredth. A real hover cancels it immediately. */
-  const [warmTab, setWarmTab] = useState<WarmTab | "dock" | "cover" | "ai" | null>(null);
+  const [warmTab, setWarmTab] = useState<WarmTab | "dock" | "cover" | "ai" | "think" | null>(null);
   const warmAiH = useMotionValue(AI_BAR_H);
   const warmAiR = useMotionValue(AI_BAR_H / 2);
   const warmDone = useRef(false);
@@ -472,11 +473,13 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     (async () => {
       await Promise.race([document.fonts?.ready, frames(30)]);
       await frames(20); // let launch work settle first
+      // The warm layer isn't there while the island is open, so not during the rehearsal.
+      while (ghostRef.current && !dead) await frames(10);
       // JIT the squircle maths the expand animation runs every frame.
       for (let i = 0; i < 160; i++) islandPath(120 + i * 1.6, 37 + i, 18 + i * 0.16);
       // Search or Ask is warmed inactive (it only takes the keyboard once it's really open),
       // with its glass canvas, so hovering onto it the first time doesn't hitch.
-      const order: (WarmTab | "dock" | "cover" | "ai")[] = ["media", ...TABS.filter((t): t is WarmTab => t !== "media" && t !== "ai"), "ai", "dock"];
+      const order: (WarmTab | "dock" | "cover" | "ai" | "think")[] = ["media", ...TABS.filter((t): t is WarmTab => t !== "media" && t !== "ai"), "ai", "think", "dock"];
       if (session?.artwork) order.splice(1, 0, "cover");
       for (const t of order) {
         if (dead || warmDone.current) return;
@@ -514,8 +517,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       rewarming.current = true;
       const has = (t: Tab) => tabsRef.current.includes(t);
       const first = sessionRef.current?.playing && has("media") ? "media" : has("ai") ? "ai" : "media";
-      const pages: (WarmTab | "dock" | "cover" | "ai")[] = all
-        ? ["media", "ai", "dock", ...tabsRef.current.filter((t): t is WarmTab => t !== "media" && t !== "ai")]
+      const pages: (WarmTab | "dock" | "cover" | "ai" | "think")[] = all
+        ? ["media", "ai", "think", "dock", ...tabsRef.current.filter((t): t is WarmTab => t !== "media" && t !== "ai")]
         : [first, "dock"];
       for (const t of pages) {
         await idle();
@@ -898,6 +901,15 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     animate(h, target.h, sp);
     animate(r, target.r, sp);
   }, [target.w, target.h, target.r, springs, w, h, r]);
+  const shapeGoal = useRef(target);
+  shapeGoal.current = target;
+  useFreezeGuard([w, h, r], (from, speed) => {
+    const g = shapeGoal.current;
+    [w, h, r].forEach((mv, i) => {
+      mv.jump(from[i]);
+      animate(mv, [g.w, g.h, g.r][i], { ...shapeSpring.current, velocity: speed[i] });
+    });
+  });
 
   const clip = useTransform(() => `path('${islandPath(w.get(), h.get(), r.get())}')`);
   const rimPath = useTransform(() => islandPath(w.get(), h.get(), r.get()));
@@ -1543,6 +1555,11 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
         <div className="warm-layer" aria-hidden>
           {warmTab === "dock" ? (
             <TabDock tabs={TABS} active={tab} top={warmDockTop} fill={fill} onSelect={() => {}} onReorder={() => {}} />
+          ) : warmTab === "think" ? (
+            // What Enter turns Search into: its glow is drawn by filters nothing else uses.
+            <div className="warm-panel" style={{ width: THINKING_SIZE.w, height: THINKING_SIZE.h, background: fill, borderRadius: THINKING_SIZE.r }}>
+              <AiThinking />
+            </div>
           ) : warmTab === "ai" ? (
             <div className="warm-panel" style={{ width: AI_W, height: AI_BAR_H, borderRadius: AI_BAR_H / 2 }}>
               {settings.aiGlass && (

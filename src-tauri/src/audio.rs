@@ -1,5 +1,5 @@
 //! Real waveform: captures whatever the PC is playing (WASAPI loopback on the default
-//! output device), splits it into frequency bands, and emits "audio://levels" (~30 fps)
+//! output device), turns it into the six bars (waveform.rs), and emits "audio://levels"
 //! as an array of 0..1 values. Silence → nothing is emitted after a few zero frames.
 
 #[cfg(windows)]
@@ -12,10 +12,7 @@ mod imp {
     use std::time::{Duration, Instant};
     use tauri::{AppHandle, Emitter};
 
-    pub const BANDS: usize = 6;
-    const FFT: usize = 1024;
-    /// Band edges in Hz: sub-bass, bass, low-mid, mid, presence, air.
-    const EDGES: [f32; BANDS + 1] = [35.0, 110.0, 280.0, 700.0, 1800.0, 4500.0, 13000.0];
+    use crate::waveform::{fft_size, Waveform, BANDS};
     const FRAME: Duration = Duration::from_millis(16); // ~60 updates/s
 
     #[derive(Default)]
@@ -67,6 +64,7 @@ mod imp {
         let channels = supported.channels() as usize;
         let rate = supported.sample_rate() as f32;
         let format = supported.sample_format();
+        let size = fft_size(rate);
 
         let buf = Arc::new(Mutex::new(Buf::default()));
         let failed = Arc::new(AtomicBool::new(false));
@@ -82,8 +80,8 @@ mod imp {
                     let n = push_mono(data, channels, &mut g.samples);
                     g.fresh += n;
                     let len = g.samples.len();
-                    if len > FFT * 4 {
-                        g.samples.drain(..len - FFT * 2);
+                    if len > size * 4 {
+                        g.samples.drain(..len - size * 2);
                     }
                 },
                 move |e: cpal::Error| {
@@ -100,28 +98,15 @@ mod imp {
             .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
 
-        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(FFT);
+        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(size);
         let mut input = fft.make_input_vec();
         let mut spectrum = fft.make_output_vec();
-        let window: Vec<f32> = (0..FFT).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / (FFT as f32 - 1.0)).cos()).collect();
-        // Which FFT bins belong to which band.
-        let bin_hz = rate / FFT as f32;
-        let ranges: Vec<(usize, usize)> = (0..BANDS)
-            .map(|i| {
-                let lo = ((EDGES[i] / bin_hz).floor() as usize).max(1);
-                let hi = ((EDGES[i + 1] / bin_hz).ceil() as usize).clamp(lo + 1, FFT / 2);
-                (lo, hi)
-            })
-            .collect();
-
-        let mut smooth = [0.0f32; BANDS];
+        let mut power = vec![0.0f32; spectrum.len()];
+        let window: Vec<f32> = (0..size).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / (size as f32 - 1.0)).cos()).collect();
+        let bin_hz = rate / size as f32;
+        let mut bars = Waveform::new();
         let mut zero_frames = 0u32;
         let mut last_device_check = Instant::now();
-        // Loudest recent level of each band (dB): bars are drawn against it, like iOS, so a
-        // quiet song still moves while a loud one doesn't pin every bar at the top.
-        let mut peak = [-40.0f32; BANDS];
-        // Noise gate: below it the bars rest flat (fade tails, hiss, near-silence).
-        let mut gate_open = false;
         let mut last_frame = Instant::now();
         // When the capture last got sound, to catch it going deaf (see below).
         let mut last_packet = Instant::now();
@@ -146,7 +131,7 @@ mod imp {
             // waveform, so skip the analysis and the updates until it's back.
             if !crate::ISLAND_SHOWN.load(Ordering::Relaxed) {
                 buf.lock().unwrap().fresh = 0;
-                smooth = [0.0; BANDS];
+                bars.reset();
                 zero_frames = 0; // so a few zero frames go out on return (bars settle)
                 std::thread::sleep(Duration::from_millis(100));
                 last_frame = Instant::now();
@@ -180,8 +165,10 @@ mod imp {
                 if fresh > 0 {
                     last_packet = Instant::now();
                 }
-                if fresh > 0 && g.samples.len() >= FFT {
-                    let start = g.samples.len() - FFT;
+                // Windows hands over sound every ~10 ms and this looks more often than that:
+                // nothing new for a moment isn't silence (it used to make the bars twitch).
+                if last_packet.elapsed() < Duration::from_millis(60) && g.samples.len() >= size {
+                    let start = g.samples.len() - size;
                     for (i, s) in g.samples[start..].iter().enumerate() {
                         input[i] = s * window[i];
                         energy += s * s;
@@ -191,43 +178,16 @@ mod imp {
                     false
                 }
             };
-            // Overall loudness of this frame; the gate opens at -50 dBFS and closes at
-            // -56 (hysteresis, so it doesn't chatter on the edge).
-            let rms_db = 10.0 * (energy / FFT as f32 + 1e-12).log10();
-            gate_open = has_audio && if gate_open { rms_db > -56.0 } else { rms_db > -50.0 };
-
-            let mut target = [0.0f32; BANDS];
-            if gate_open && fft.process(&mut input, &mut spectrum).is_ok() {
-                let norm = 2.0 / (FFT as f32 * 0.5); // amplitude, Hann-corrected
-                for (i, &(lo, hi)) in ranges.iter().enumerate() {
-                    let power: f32 = spectrum[lo..hi].iter().map(|c| c.norm_sqr()).sum::<f32>() / (hi - lo) as f32;
-                    let amp = power.sqrt() * norm;
-                    let db = 20.0 * (amp + 1e-9).log10();
-                    // Music has less energy up high: a slightly lower floor there, so the
-                    // treble bars still move, but not so low that hiss shows.
-                    let floor = -60.0 - i as f32 * 2.0;
-                    // Peak follows a louder level at once and falls back ~9 dB/s; it never
-                    // drops below floor+30, so soft passages stay low instead of filling up.
-                    peak[i] = db.max(peak[i] - 9.0 * dt).max(floor + 30.0);
-                    let v = ((db - floor) / (peak[i] - floor)).clamp(0.0, 1.0);
-                    // Soft knee: the bottom 10% is noise, not music.
-                    target[i] = ((v - 0.1) / 0.9).max(0.0).powf(1.2);
+            let rms_db = 10.0 * (energy / size as f32 + 1e-12).log10();
+            let heard = has_audio && fft.process(&mut input, &mut spectrum).is_ok();
+            if heard {
+                let norm = 2.0 / (size as f32 * 0.5); // amplitude, Hann-corrected
+                for (p, c) in power.iter_mut().zip(&spectrum) {
+                    *p = c.norm_sqr() * norm * norm;
                 }
             }
-
-            // Fast attack (~10 ms) so bars land on the beat, smooth release (~85 ms) like
-            // iOS; frame-rate independent.
-            let up = 1.0 - (-dt / 0.010).exp();
-            let down = 1.0 - (-dt / 0.085).exp();
-            let mut any = false;
-            for i in 0..BANDS {
-                let k = if target[i] > smooth[i] { up } else { down };
-                smooth[i] += (target[i] - smooth[i]) * k;
-                if smooth[i] < 0.01 {
-                    smooth[i] = 0.0;
-                }
-                any |= smooth[i] > 0.0;
-            }
+            let levels = bars.step(heard.then_some(&power[..]), bin_hz, rms_db, dt);
+            let any = levels.iter().any(|&v| v > 0.0);
 
             if any {
                 zero_frames = 0;
@@ -235,7 +195,7 @@ mod imp {
                 zero_frames += 1;
             }
             if zero_frames <= 3 {
-                let _ = app.emit("audio://levels", smooth.to_vec());
+                let _ = app.emit("audio://levels", levels.to_vec());
             }
         }
     }

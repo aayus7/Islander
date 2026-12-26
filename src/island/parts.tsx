@@ -1,7 +1,8 @@
-import { motion, useAnimationControls, useMotionValue, useSpring } from "motion/react";
+import { motion, useAnimationControls, useMotionValue, useSpring, useTransform } from "motion/react";
 import { blurred, makeBlurred } from "../lib/blur";
 import { levels, startAudio } from "../lib/audio";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useArtShades } from "../lib/hooks";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 /* ---------- Artwork ---------- */
 
@@ -81,30 +82,39 @@ export function useBlurred(src: string | null, kind: "fill" | "glow" | "soft"): 
 
 /* ---------- Waveform: driven by what the PC is actually playing ---------- */
 
-// Bars aren't laid out low→high frequency (that reads as a staircase); iOS mixes them.
+// Low → high frequency, left to right, like iOS. (With fewer bars, some ranges are left out.)
 const BAND_ORDER: Record<number, number[]> = {
-  4: [1, 3, 0, 2],
-  5: [1, 3, 0, 4, 2],
-  6: [1, 3, 0, 4, 2, 5],
+  4: [0, 2, 3, 5],
+  5: [0, 2, 3, 4, 5],
+  6: [0, 1, 2, 3, 4, 5],
 };
 
+/** iOS proportions: a bar is as wide as its resting dot, the gap about 0.72 of that, and a
+ *  full bar ten times as tall. */
 export function Waveform({
-  playing, color, bars = 4, height = 14, barWidth = 3, gap = 2,
-}: { playing: boolean; color: string; bars?: number; height?: number; barWidth?: number; gap?: number }) {
+  playing, color, art, bars = 6, barWidth = 2.7,
+}: { playing: boolean; color: string; art?: string | null; bars?: number; barWidth?: number }) {
   useEffect(startAudio, []);
-  const order = BAND_ORDER[bars] ?? BAND_ORDER[4];
-  const shades = useMemo(() => gradientStops(color, bars), [color, bars]);
+  const order = BAND_ORDER[bars] ?? BAND_ORDER[6];
+  const shades = useArtShades(art ?? null, bars, color);
+  // Widths and gaps land on whole screen pixels, so every bar is equally wide and crisp. The
+  // heights don't: drawn as SVG they grow by fractions of a pixel, where boxes would jump a
+  // whole pixel at a time.
+  const dpr = window.devicePixelRatio || 1;
+  const snap = (v: number) => Math.max(1, Math.round(v * dpr)) / dpr;
+  const bw = snap(barWidth);
+  const pitch = Math.max(bw + 1 / dpr, snap(barWidth * 1.72));
+  const width = pitch * (bars - 1) + bw;
+  const height = Math.round(barWidth * 10);
   return (
-    <div style={{ display: "flex", alignItems: "center", gap, height }}>
-      {order.slice(0, bars).map((band, i) => (
-        <Bar key={i} band={band} playing={playing} color={shades[i]} height={height} width={barWidth} />
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ display: "block", flexShrink: 0, overflow: "visible" }}>
+      {order.map((band, i) => (
+        <Bar key={i} x={i * pitch} band={band} playing={playing} color={shades[i]} height={height} width={bw} />
       ))}
-    </div>
+    </svg>
   );
 }
 
-/** iOS-style waveform gradient: the artwork colour on the left, easing to a soft
- *  near-white on the right. */
 let probe: CanvasRenderingContext2D | null = null;
 function toRgb(c: string): [number, number, number] {
   try {
@@ -142,6 +152,7 @@ export function visibleOnBlack(color: string): string {
   return `rgb(${c.map(Math.round).join(", ")})`;
 }
 
+/** From a colour to a pale tint of it, in n steps. */
 export function gradientStops(color: string, n: number): string[] {
   const [r, g, b] = toRgb(color);
   // Fade toward a pale tint of the *same* colour (not a shared grey), so every source
@@ -154,15 +165,15 @@ export function gradientStops(color: string, n: number): string[] {
   });
 }
 
-function Bar({ band, playing, color, height, width }: { band: number; playing: boolean; color: string; height: number; width: number }) {
-  // Heights come straight from the audio analysis — no extra smoothing, so the bars move
-  // on the same frame as the sound. (A very stiff spring only for play/pause transitions.)
+function Bar({ x, band, playing, color, height, width }: { x: number; band: number; playing: boolean; color: string; height: number; width: number }) {
+  // Heights come straight from the audio analysis, which does all the smoothing: no more
+  // here, so the bars stay on the sound. (A very stiff spring only for play/pause transitions.)
   const target = useMotionValue(width);
   const h = useSpring(target, { stiffness: 2400, damping: 70, mass: 0.35 });
 
   useEffect(() => {
     const lv = levels[band];
-    const toPx = (v: number) => width + Math.pow(Math.max(0, Math.min(1, v)), 0.85) * (height - width);
+    const toPx = (v: number) => width + Math.max(0, Math.min(1, v)) * (height - width);
     if (!playing) {
       target.set(width); // paused → dots, even if another app is making sound
       return;
@@ -171,13 +182,16 @@ function Bar({ band, playing, color, height, width }: { band: number; playing: b
     return lv.on("change", (v) => target.set(toPx(v)));
   }, [band, playing, height, width, target]);
 
+  const y = useTransform(h, (v) => (height - v) / 2);
   // Colour cross-fades when you switch source (or the track's artwork changes).
   return (
-    <motion.div
-      style={{ width, height: h, borderRadius: width }}
-      initial={false}
-      animate={{ backgroundColor: color }}
-      transition={{ duration: 0.6, ease: [0.4, 0, 0.2, 1] }}
+    <motion.rect
+      x={x}
+      width={width}
+      rx={width / 2}
+      style={{ transition: "fill 0.6s cubic-bezier(0.4, 0, 0.2, 1)", fill: color }}
+      height={h}
+      y={y}
     />
   );
 }

@@ -93,3 +93,57 @@ export function useArtColor(src: string | null, seed = "") {
   }, [src, fallback]);
   return color;
 }
+
+/**
+ * The waveform bars' colours, as on iOS: each bar takes the colour of the artwork at its own
+ * spot across the picture (not one gradient), lifted enough to read on black.
+ * Without artwork every bar uses `fallback`.
+ */
+const shadeCache = new Map<string, string[]>();
+export function useArtShades(src: string | null, n: number, fallback: string): string[] {
+  const key = `${n}|${src}`;
+  const [got, setGot] = useState<{ key: string; shades: string[] } | null>(null);
+  useEffect(() => {
+    if (!src || shadeCache.has(key)) return;
+    let alive = true;
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = n * 4;
+        c.height = 16;
+        const ctx = c.getContext("2d", { willReadFrequently: true });
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        const shades = Array.from({ length: n }, (_, i) => {
+          // Its own strip and half of each neighbour's: soft steps, like the blurred cover.
+          const x = Math.max(0, i * 4 - 2);
+          const d = ctx.getImageData(x, 0, Math.min(8, c.width - x), c.height).data;
+          let r = 0, g = 0, b = 0, sum = 0;
+          for (let p = 0; p < d.length; p += 4) {
+            // Lit parts of the picture count more than its black background.
+            const w = 0.02 + (Math.max(d[p], d[p + 1], d[p + 2]) / 255) ** 2;
+            r += d[p] * w; g += d[p + 1] * w; b += d[p + 2] * w; sum += w;
+          }
+          // Calmer than the white controls, as measured on iOS: about half as bright for a dark
+          // cover, three quarters for a light one.
+          const top = Math.max(r, g, b, 1e-6);
+          const level = 100 + (0.45 * top) / (sum || 1);
+          // A touch of grey, so near-black strips don't turn into a loud colour.
+          const mix = (v: number) => Math.round((v / top) * level * 0.88 + level * 0.12);
+          return sum ? `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})` : fallback;
+        });
+        shadeCache.set(key, shades);
+        if (shadeCache.size > 80) shadeCache.delete(shadeCache.keys().next().value!);
+        if (alive) setGot({ key, shades });
+      } catch {
+        // unreadable picture: keep the fallback
+      }
+    };
+    img.src = src;
+    return () => {
+      alive = false;
+    };
+  }, [src, n, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (src && shadeCache.get(key)) || (got?.key === key ? got.shades : null) || Array<string>(n).fill(fallback);
+}

@@ -8,6 +8,7 @@ mod crashlog;
 mod dlmgr;
 mod posters;
 mod updater;
+mod waveform;
 mod dragout;
 mod dropin;
 mod ext;

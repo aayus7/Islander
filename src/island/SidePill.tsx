@@ -25,7 +25,7 @@ export function MediaCompactV({ session }: { session: MediaSession }) {
   return (
     <div className="side-col" style={{ width: SIDE.compact.w, height: SIDE.compact.h }}>
       <CompactArt session={session} color={color} size={25} radius={7} />
-      <Waveform playing={session.playing} color={color} bars={5} height={15} barWidth={2.6} gap={2} />
+      <Waveform playing={session.playing} color={color} art={session.artwork} bars={5} barWidth={2.2} />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { whenIdle } from "../lib/blur";
 import { afterCleanUp, timeOpening, wakeUp } from "../lib/smooth";
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, useTransform, type MotionValue } from "motion/react";
@@ -76,6 +77,9 @@ const CALM = { type: "spring" as const, stiffness: 520, damping: 46, mass: 1 };
 const LIFT = { type: "spring" as const, stiffness: 430, damping: 22, mass: 0.8 };
 /** Let go: one soft, critically-damped-ish glide into place (position and size together). */
 const LAND = { type: "spring" as const, stiffness: 300, damping: 30, mass: 0.9, restDelta: 0.01 };
+/** Carried near another edge: the island moves to where it'll sit in its window there (the app
+ *  makes up for it, see run_move: W = 14), so dropping it only has to move the window. */
+const CARRY = { type: "spring" as const, stiffness: 196, damping: 28, mass: 1, restDelta: 0.01 };
 
 /** Top-left of the island inside the window for a dock (w/h = current size). */
 function islandOrigin(dock: Dock, along: DockAlong, w: number, h: number, below: number, above: number) {
@@ -256,7 +260,6 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     const b = on<{ dock: Dock; along: DockAlong }>("move://zone", setPreview);
     const c = on("move://end", () => {
       setPreview(null);
-      justDropped.current = performance.now();
       clearTimeout(hoverTimer.current);
       setHover(false);
       swallowClick.current = true;
@@ -279,17 +282,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   const along: DockAlong = preview?.along ?? settings.dockAlong ?? "center";
   const side = dock === "left" || dock === "right";
   const hoverTimer = useRef<number>(0);
-  /** Just dropped with the cursor still on it: don't spring open under the cursor.
-   *  It opens again normally once the pointer has left it once. */
-  // Only for a moment, though: if the cursor was already off it when you let go, the next
-  // time you reach it must open it (that first hover used to be swallowed).
-  const justDropped = useRef(0);
   const setHoverDelayed = useCallback((v: boolean) => {
-    if (justDropped.current) {
-      const fresh = performance.now() - justDropped.current < 700;
-      justDropped.current = 0;
-      if (v && fresh) return;
-    }
     clearTimeout(hoverTimer.current);
     hoverTimer.current = window.setTimeout(() => {
       setHover(v);
@@ -998,6 +991,8 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     if (dragOn.get()) return dragY.get() - h.get() / 2 - TOP;
     return dockedY.get() + landY.get();
   });
+  // Pressing scales the pill around its middle; carried, whatever its shape is around its own.
+  const scaleFrom = useTransform(() => `50% ${dragOn.get() ? h.get() / 2 : side ? target.h / 2 : dock === "bottom" ? target.h - 18 : 18}px`);
   const origin = islandOrigin(dock, along, target.w, target.h, below, above);
   // …and where it will sit once the shape has settled. At top centre the two are the same:
   // a page appears in its final spot and the island opens around it. On the other edges the
@@ -1005,14 +1000,19 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   // (see Settled) instead of being dragged along: the same feel on every edge.
   const rest = frameShift(origin, target.w);
   const settled = { rest, place, spring: shapeSpring.current, dockedX, dockedY, free: dragOn };
-  const dockRef = useRef({ dock, along, above });
-  dockRef.current = { dock, along, above };
+  const dockRef = useRef({ dock, along, above, x: 0, y: 0 });
+  dockRef.current = { dock, along, above, x: origin.x + target.w / 2, y: origin.y + target.h / 2 };
+  const scaleRef = useRef(sizeScale);
+  scaleRef.current = sizeScale;
   /** Pin the island's current centre for the move and tell the backend (it keeps that
    *  point under the cursor). Called the moment it's picked up. */
   const pinForMove = () => {
     const o = islandOrigin(dock, along, w.get(), h.get(), belowMv.get(), above);
-    const cx = o.x + w.get() / 2;
-    const cy = o.y + h.get() / 2;
+    // (Caught while it was still landing: from where it is, not from where it was going.)
+    const cx = o.x + w.get() / 2 + landX.get();
+    const cy = o.y + h.get() / 2 + landY.get();
+    landX.stop();
+    landY.stop();
     dragX.set(cx);
     dragY.set(cy);
     dragOn.set(1);
@@ -1022,6 +1022,14 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     send("island_move_anchor", { x: cx * sizeScale, y: cy * sizeScale });
   };
   pinRef.current = pinForMove;
+  const carryX = origin.x + target.w / 2;
+  const carryY = origin.y + target.h / 2;
+  useEffect(() => {
+    if (!preview || !dragOn.get()) return;
+    animate(dragX, carryX, CARRY);
+    animate(dragY, carryY, CARRY);
+    send("island_move_anchor", { x: carryX * sizeScale, y: carryY * sizeScale, glide: true });
+  }, [preview, carryX, carryY]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!lifted) {
       dragOn.set(0);
@@ -1030,21 +1038,25 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   }, [lifted, dragOn]);
   useEffect(
     () =>
-      on<{ x: number; y: number }>("move://landing", ({ x, y }) => {
-        // The window has just jumped to its spot: start the island where it was on
-        // screen (x, y = its centre in the new window), then spring it home.
+      on<{ dock: Dock; along: DockAlong }>("move://landing", (to) => {
+        // Let go. On screen the island springs home from exactly where it is. The app moves the
+        // window for that; in here the island just finishes moving to its spot in the window
+        // (usually it's there already, see CARRY). Nothing jumps, so nothing can show up a
+        // frame early or late.
+        if (dockRef.current.dock !== to.dock || dockRef.current.along !== to.along) flushSync(() => setPreview(to)); // cancelled: back to the old edge
         const d = dockRef.current;
         const o = islandOrigin(d.dock, d.along, w.get(), h.get(), belowMv.get(), d.above);
+        const [vx, vy] = [dragX.getVelocity(), dragY.getVelocity()];
+        landX.set(dragX.get() - (o.x + w.get() / 2));
+        landY.set(dragY.get() - (o.y + h.get() / 2));
+        dragX.stop();
+        dragY.stop();
         dragOn.set(0);
-        landX.set(x - (o.x + w.get() / 2));
-        landY.set(y - (o.y + h.get() / 2));
-        // Now (same task, before this frame is painted) ask the backend to jump the window,
-        // so the new offset and the new window position reach the screen together: no
-        // one-frame flash of the island at its final spot before it glides there.
-        send("island_land_now");
+        const k = scaleRef.current;
+        send("island_land_now", { x: d.x * k, y: d.y * k });
         setDropping(true);
-        animate(landX, 0, LAND);
-        animate(landY, 0, LAND);
+        animate(landX, 0, { ...CARRY, velocity: vx });
+        animate(landY, 0, { ...CARRY, velocity: vy });
       }),
     [], // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -1351,7 +1363,7 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
           top: TOP,
           clipPath: clip,
           // Pressing and lifting scale it around the pill's middle, whichever way it stands.
-          transformOrigin: `50% ${side ? target.h / 2 : dock === "bottom" ? target.h - 18 : 18}px`,
+          transformOrigin: scaleFrom,
         }}
         initial={false}
         animate={{

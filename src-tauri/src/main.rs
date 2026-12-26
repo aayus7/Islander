@@ -1015,10 +1015,16 @@ fn island_scale_now(state: tauri::State<'_, St>) -> f64 {
 /// Where the island's centre is inside its window (logical px), so it stays under the cursor.
 static ANCHOR: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((WIN_W / 2.0, 26.0));
 
+/// `glide`: the page is moving the island there over the next moment (a new edge came near),
+/// so the window makes up for it with the same motion. Otherwise it's there already.
 #[tauri::command]
-fn island_move_anchor(x: f64, y: f64) {
+fn island_move_anchor(x: f64, y: f64, glide: Option<bool>) {
     *ANCHOR.lock().unwrap() = (x, y);
+    if glide != Some(true) {
+        ANCHOR_JUMP.store(true, Ordering::SeqCst);
+    }
 }
+static ANCHOR_JUMP: AtomicBool = AtomicBool::new(false);
 
 /// `click`: from the menu — follow the mouse until the next click. Otherwise (press and
 /// hold) until the button is released.
@@ -1026,20 +1032,20 @@ fn island_move_anchor(x: f64, y: f64) {
 /// tap — a touchpad tap-to-click especially — can come and go between two polls of the
 /// mouse button, so the click itself tells us.
 static PLACE_NOW: AtomicBool = AtomicBool::new(false);
-/// Where the window jumps when a move ends. The island page asks for that jump itself
-/// (island_land_now), right after it has offset the island to where it is on screen, so
-/// both reach the screen in the same frame.
-static LAND_TO: std::sync::Mutex<Option<(AppHandle, PhysicalPosition<i32>)>> = std::sync::Mutex::new(None);
+/// The page has let go of the island inside its window and it's on its way to its spot there:
+/// the window glides to its own place at the same moment (see `Glide`).
 static LANDED: AtomicBool = AtomicBool::new(false);
+/// The window is gliding into place after a drop (nothing else may move it meanwhile).
+static GLIDING: AtomicBool = AtomicBool::new(false);
+/// Set by a drop: when, and where the cursor was. Until the cursor really moves again, it
+/// resting on the island doesn't count as pointing at it (see the hit tester).
+static DROPPED: Mutex<Option<(Instant, f64, f64)>> = Mutex::new(None);
 
+/// (x, y): the island's spot inside the window, where the page is moving it to.
 #[tauri::command]
-fn island_land_now() {
-    if let Some((app, to)) = LAND_TO.lock().unwrap().take() {
-        if let Some(win) = app.get_webview_window("island") {
-            let _ = win.set_position(to);
-        }
-        LANDED.store(true, Ordering::SeqCst);
-    }
+fn island_land_now(x: f64, y: f64) {
+    *ANCHOR.lock().unwrap() = (x, y);
+    LANDED.store(true, Ordering::SeqCst);
 }
 #[tauri::command]
 fn island_move_place() {
@@ -1059,12 +1065,111 @@ fn start_move(app: &AppHandle, click: bool) {
     let app = app.clone();
     std::thread::spawn(move || {
         #[cfg(windows)]
-        run_move(&app, click);
+        let glide = run_move(&app, click);
         #[cfg(not(windows))]
         let _ = click;
+        #[cfg(windows)]
+        GLIDING.store(glide.is_some(), Ordering::SeqCst);
+        *DROPPED.lock().unwrap() = Some((Instant::now(), 0.0, 0.0));
         MOVING.store(false, Ordering::SeqCst);
         let _ = app.emit("move://end", ());
+        // The move is over (hovering and picking it up again work from here on) while the
+        // window is still gliding home.
+        #[cfg(windows)]
+        if let Some(g) = glide {
+            g.run(&app);
+        }
     });
+}
+
+/// The end of a move. The island has to go from the cursor to its docking spot, which is
+/// somewhere else both on screen and inside its window. It used to happen in one step: the
+/// window jumped to its place while the page shifted the island back by the same distance, and
+/// whenever one of the two reached the screen a frame before the other, the island flashed up
+/// hundreds of pixels away. Now nothing jumps: the island springs home on screen, and the
+/// window is wherever that puts it, given where the island is inside it. (Usually it's at its
+/// spot inside already, moved there while it was carried, and only the window moves.)
+#[cfg(windows)]
+struct Glide {
+    win: WebviewWindow,
+    /// The island's centre on screen (px), and how fast it was going (px/s).
+    from: (f64, f64),
+    speed: (f64, f64),
+    /// Its centre inside the window (logical px), still on its way to ANCHOR.
+    held: (f64, f64),
+    held_speed: (f64, f64),
+    scale: f64,
+    to: PhysicalPosition<i32>,
+    old: Option<Settings>,
+    new: Settings,
+}
+
+/// One step of the motion the page uses for the island inside its window (CARRY in Island.tsx:
+/// stiffness 14², damping 2 × 14, so it never overshoots). Returns how far it moved.
+#[cfg(windows)]
+fn carry_step(x: &mut f64, v: &mut f64, goal: f64, dt: f64) -> f64 {
+    const W: f64 = 14.0;
+    *v += (W * W * (goal - *x) - 2.0 * W * *v) * dt;
+    *x += *v * dt;
+    *v * dt
+}
+
+#[cfg(windows)]
+impl Glide {
+    fn run(mut self, app: &AppHandle) {
+        // The same spring as LAND in Island.tsx (stiffness 300, damping 30, mass 0.9).
+        let (w0, z) = ((300.0f64 / 0.9).sqrt(), 30.0 / (2.0 * (300.0f64 * 0.9).sqrt()));
+        let wd = w0 * (1.0 - z * z).sqrt();
+        let axis = |from: f64, to: f64, speed: f64| {
+            let x0 = from - to;
+            // Keep the momentum of the throw, but not enough to shoot past the edge.
+            let v0 = if x0 * speed < 0.0 { speed.signum() * speed.abs().min(0.85 * w0 * x0.abs()) } else { speed.clamp(-900.0, 900.0) };
+            move |t: f64| to + (-z * w0 * t).exp() * (x0 * (wd * t).cos() + (v0 + z * w0 * x0) / wd * (wd * t).sin())
+        };
+        let spot = *ANCHOR.lock().unwrap();
+        let x = axis(self.from.0, self.to.x as f64 + spot.0 * self.scale, self.speed.0);
+        let y = axis(self.from.1, self.to.y as f64 + spot.1 * self.scale, self.speed.1);
+        let mut prev = Instant::now();
+        let t0 = Instant::now();
+        let mut last = (i32::MIN, i32::MIN);
+        loop {
+            let t = t0.elapsed().as_secs_f64();
+            // Picked up again: it's the new move's window now.
+            if MOVING.load(Ordering::SeqCst) {
+                GLIDING.store(false, Ordering::SeqCst);
+                return;
+            }
+            if t > 0.7 {
+                break;
+            }
+            let dt = prev.elapsed().as_secs_f64().clamp(0.0, 0.05);
+            prev = Instant::now();
+            carry_step(&mut self.held.0, &mut self.held_speed.0, spot.0, dt);
+            carry_step(&mut self.held.1, &mut self.held_speed.1, spot.1, dt);
+            let at = ((x(t) - self.held.0 * self.scale).round() as i32, (y(t) - self.held.1 * self.scale).round() as i32);
+            if at != last {
+                last = at;
+                let _ = self.win.set_position(PhysicalPosition::new(at.0, at.1));
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        let _ = self.win.set_position(self.to);
+        let state = app.state::<St>();
+        match self.old {
+            Some(old) => apply_settings(app, &state, &old, &self.new),
+            None => {
+                let _ = place_island(&self.win, &state, &self.new, None);
+            }
+        }
+        // Dropped on a screen of another size: refit the island to it.
+        if let Some(mon) = self.win.current_monitor().ok().flatten() {
+            let s = state.store.get();
+            if (screen_factor(&mon, &s) - f64::from_bits(SCREEN_FACTOR.load(Ordering::Relaxed))).abs() > 0.001 {
+                let _ = place_island(&self.win, &state, &s, Some(mon));
+            }
+        }
+        GLIDING.store(false, Ordering::SeqCst);
+    }
 }
 
 /// The nearest screen edge to the cursor, and which third of it.
@@ -1151,11 +1256,11 @@ fn place_fsvol(island: &WebviewWindow, fv: &WebviewWindow) {
 }
 
 #[cfg(windows)]
-fn run_move(app: &AppHandle, click: bool) {
+fn run_move(app: &AppHandle, click: bool) -> Option<Glide> {
     use windows::Win32::Foundation::POINT;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE, VK_LBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
-    let Some(win) = app.get_webview_window("island") else { return };
+    let win = app.get_webview_window("island")?;
     let state = app.state::<St>();
     let ss = current_island_scale(&state.store.get());
     let pressed = |vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| unsafe { (GetAsyncKeyState(vk.0 as i32) as u16) & 0x8000 != 0 };
@@ -1184,8 +1289,33 @@ fn run_move(app: &AppHandle, click: bool) {
         let _ = GetAsyncKeyState(VK_LBUTTON.0 as i32);
     }
     PLACE_NOW.store(false, Ordering::SeqCst);
+    // Where on the island it was grabbed (from its centre, px). It stays under the cursor right
+    // there: centring it on the cursor made it hop, usually upwards, the moment it lifted. Only
+    // when that point ends up outside the pill (picked up while open, it shrinks to a pill)
+    // does it move, with the same motion as the shrinking, to just inside the pill's edge.
+    let mut grab = (0.0f64, 0.0f64);
+    let mut grab_speed = (0.0f64, 0.0f64);
+    if !click {
+        let mut p = POINT::default();
+        unsafe {
+            let _ = GetCursorPos(&mut p);
+        }
+        let (cx, cy) = anchor();
+        grab = (p.x as f64 - pos.0 - cx * scale, p.y as f64 - pos.1 - cy * scale);
+    }
+    let mut speed = (0.0f64, 0.0f64);
+    // Where the island is inside the window right now, following ANCHOR like the page does.
+    let mut held = anchor();
+    let mut held_speed = (0.0f64, 0.0f64);
+    ANCHOR_JUMP.store(false, Ordering::SeqCst);
+    let mut start: Option<(i32, i32)> = None;
+    let mut told: Option<(&'static str, &'static str)> = None;
+    let home = {
+        let s = state.store.get();
+        (s.dock.clone(), s.dock_along.clone())
+    };
     loop {
-        std::thread::sleep(Duration::from_millis(6));
+        std::thread::sleep(Duration::from_millis(4));
         let dt = prev.elapsed().as_secs_f64().clamp(0.001, 0.05);
         prev = Instant::now();
         if pressed(VK_ESCAPE) || t0.elapsed() > Duration::from_secs(90) {
@@ -1214,11 +1344,34 @@ fn run_move(app: &AppHandle, click: bool) {
         }
         let Some(mon) = win.monitor_from_point(p.x as f64, p.y as f64).ok().flatten() else { continue };
         scale = mon.scale_factor();
-        let (cx, cy) = anchor();
-        let target = (p.x as f64 - cx * scale, p.y as f64 - cy * scale);
+        let spot = anchor();
+        if ANCHOR_JUMP.swap(false, Ordering::SeqCst) {
+            // (Moving from the menu: the page tells where it is a moment after the start.)
+            held = spot;
+            held_speed = (0.0, 0.0);
+        }
+        // The window moves back by exactly what the island moves forward in it, at once (not
+        // through the trailing below): on screen the island stays with the cursor.
+        pos.0 -= carry_step(&mut held.0, &mut held_speed.0, spot.0, dt) * scale;
+        pos.1 -= carry_step(&mut held.1, &mut held_speed.1, spot.1, dt) * scale;
+        let (cx, cy) = held;
+        let upright = matches!(&last, Some((d, _, _)) if *d == "left" || *d == "right");
+        let (long, short) = (50.0 * ss * scale, 10.0 * ss * scale);
+        let (hx, hy) = if upright { (short, long) } else { (long, short) };
+        let pull = |x: &mut f64, v: &mut f64, half: f64| {
+            const W: f64 = 18.0; // critically damped, no overshoot
+            let goal = x.clamp(-half, half);
+            *v += (W * W * (goal - *x) - 2.0 * W * *v) * dt;
+            *x += *v * dt;
+        };
+        pull(&mut grab.0, &mut grab_speed.0, hx);
+        pull(&mut grab.1, &mut grab_speed.1, hy);
+        let target = (p.x as f64 - grab.0 - cx * scale, p.y as f64 - grab.1 - cy * scale);
         let k = 1.0 - (-dt / 0.04).exp();
+        let was = (pos.0 + cx * scale, pos.1 + cy * scale);
         pos.0 += (target.0 - pos.0) * k;
         pos.1 += (target.1 - pos.1) * k;
+        speed = (speed.0 * 0.7 + (pos.0 + cx * scale - was.0) / dt * 0.3, speed.1 * 0.7 + (pos.1 + cy * scale - was.1) / dt * 0.3);
         let _ = win.set_position(PhysicalPosition::new(pos.0.round() as i32, pos.1.round() as i32));
         // Drop zones on the display under the cursor.
         if zones.is_none() {
@@ -1240,7 +1393,11 @@ fn run_move(app: &AppHandle, click: bool) {
             }
         }
         let (dock, along) = zone_at(&mon, p.x, p.y);
-        if last.as_ref().map(|l| (l.0, l.1)) != Some((dock, along)) {
+        // (Not while it has only just been picked up from there: nothing changes yet.)
+        let from = *start.get_or_insert((p.x, p.y));
+        let away = click || (p.x - from.0).abs().max((p.y - from.1).abs()) as f64 > 40.0 * scale;
+        if told != Some((dock, along)) && (away || (dock, along) != (home.0.as_str(), home.1.as_str())) {
+            told = Some((dock, along));
             let _ = app.emit("move://zone", json!({ "dock": dock, "along": along }));
         }
         last = Some((dock, along, mon));
@@ -1280,40 +1437,22 @@ fn run_move(app: &AppHandle, click: bool) {
         }
         None => {
             let s = state.store.get();
-            let Some(mon) = pick_monitor(&win, &s, None) else { return };
+            let mon = pick_monitor(&win, &s, None)?;
             let to = dock_position(&mon, &s);
             (None, s, to)
         }
     };
-    // The window jumps to its new place; the island inside starts where it is on screen
-    // right now and springs into its spot (the frontend animates that from this offset).
-    let (cx, cy) = anchor();
-    let rel_x = (pos.0 + cx * scale - to.x as f64) / scale / ss;
-    let rel_y = (pos.1 + cy * scale - to.y as f64) / scale / ss;
+    // The page lets go of the island (it knows the new edge from this), then the window follows.
     LANDED.store(false, Ordering::SeqCst);
-    *LAND_TO.lock().unwrap() = Some((app.clone(), to));
-    let _ = app.emit("move://landing", json!({ "x": rel_x, "y": rel_y }));
-    // Normally the page asks for the jump within a few ms; if it doesn't, do it anyway.
+    let _ = app.emit("move://landing", json!({ "dock": new.dock, "along": new.dock_along }));
     let asked = Instant::now();
     while !LANDED.load(Ordering::SeqCst) && asked.elapsed() < Duration::from_millis(150) {
         std::thread::sleep(Duration::from_millis(1));
     }
-    if LAND_TO.lock().unwrap().take().is_some() {
-        let _ = win.set_position(to);
-    }
-    match old {
-        Some(old) => apply_settings(app, &state, &old, &new),
-        None => {
-            let _ = place_island(&win, &state, &new, None);
-        }
-    }
-    // Dropped on a screen of another size: refit the island to it.
-    if let Some(mon) = win.current_monitor().ok().flatten() {
-        let s = state.store.get();
-        if (screen_factor(&mon, &s) - f64::from_bits(SCREEN_FACTOR.load(Ordering::Relaxed))).abs() > 0.001 {
-            let _ = place_island(&win, &state, &s, Some(mon));
-        }
-    }
+    // The page needs the new edge before the move ends; the rest is applied once it's home.
+    let _ = app.emit("settings://changed", &new);
+    let from = (pos.0 + held.0 * scale, pos.1 + held.1 * scale);
+    Some(Glide { win, from, speed, held, held_speed, scale, to, old, new })
 }
 
 /* ------------------------------------------------------------ dark surroundings */
@@ -1581,7 +1720,7 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
             let origin = PhysicalPosition::new(g.ox, g.oy);
 
             // Follow mouse: hop to the monitor under the cursor (twice a second, never mid-hover).
-            if last_follow.elapsed() >= Duration::from_millis(500) && !interactive && !MOVING.load(Ordering::Relaxed) {
+            if last_follow.elapsed() >= Duration::from_millis(500) && !interactive && !MOVING.load(Ordering::Relaxed) && !GLIDING.load(Ordering::Relaxed) {
                 last_follow = Instant::now();
                 let s = state.store.get();
                 if s.monitor == "follow" {
@@ -1671,7 +1810,26 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
                     nap = 40;
                 }
             }
+            // Being carried, or just dropped with the cursor resting on it: that isn't pointing at
+            // it, so it doesn't spring open in your hand. The moment the cursor moves on it
+            // again, it is. (The page used to swallow that hover instead, and with the cursor
+            // already there no other one ever came: it stayed closed until you left and came back.)
+            let resting = MOVING.load(Ordering::Relaxed) || {
+                let mut d = DROPPED.lock().unwrap();
+                match d.as_mut() {
+                    Some((at, x, y)) if at.elapsed() < Duration::from_millis(260) => {
+                        (*x, *y) = (cursor.x, cursor.y);
+                        true
+                    }
+                    Some((_, x, y)) if (cursor.x - *x).hypot(cursor.y - *y) < 3.0 && on_island => true,
+                    _ => {
+                        *d = None;
+                        false
+                    }
+                }
+            };
             // Only the island itself expands on hover; the bubble is a click target.
+            let on_island = on_island && !resting;
             if on_island != hovering {
                 hovering = on_island;
                 #[cfg(debug_assertions)]

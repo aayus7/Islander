@@ -54,6 +54,93 @@ pub fn set_page_visible(win: &tauri::WebviewWindow, visible: bool) {
     });
 }
 
+/// Ask the page to give back the memory it can spare (it's been hidden for a while), or to
+/// go back to normal.
+pub fn set_page_memory_low(win: &tauri::WebviewWindow, low: bool) {
+    let _ = win.with_webview(move |wv| unsafe {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        use webview2_core::Interface;
+        // (Not in very old WebView2 versions: then nothing happens.)
+        if let Ok(page) = wv.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_19>()) {
+            let _ = page.SetMemoryUsageTargetLevel(if low { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL });
+        }
+    });
+}
+
+/// The island is never the active window, and Windows may run programs that aren't at
+/// reduced speed (slower cores, lower clocks), most of all on battery. Its animations then
+/// have to run while the processor is being held back. Opt out, for Islander and for the
+/// browser processes that draw it. It uses next to nothing while idle either way.
+pub fn spawn_full_speed() {
+    std::thread::spawn(|| {
+        // The browser processes start over the first few seconds; later ones (Settings, or one
+        // that was restarted) are picked up once a minute.
+        for wait in [1u64, 2, 5, 12] {
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            full_speed();
+        }
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            full_speed();
+        }
+    });
+}
+
+fn full_speed() {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+    use windows::Win32::System::Threading::{
+        OpenProcess, ProcessPowerThrottling, SetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        PROCESS_POWER_THROTTLING_STATE, PROCESS_SET_INFORMATION,
+    };
+    unsafe {
+        // Every process and its parent; ours and everything started from it.
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut all: Vec<(u32, u32, bool)> = Vec::with_capacity(400);
+        let mut ok = Process32FirstW(snap, &mut e).is_ok();
+        while ok {
+            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(0);
+            all.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case("msedgewebview2.exe")));
+            ok = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+        let mut family = vec![std::process::id()];
+        let mut i = 0;
+        while i < family.len() {
+            let parent = family[i];
+            for &(pid, ppid, browser) in &all {
+                if browser && ppid == parent && !family.contains(&pid) {
+                    family.push(pid);
+                }
+            }
+            i += 1;
+        }
+        // "Decided by the program: not held back."
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: 0,
+        };
+        for pid in family {
+            let Ok(h) = OpenProcess(PROCESS_SET_INFORMATION, false, pid) else { continue };
+            let _ = SetProcessInformation(h, ProcessPowerThrottling, &state as *const _ as *const _, std::mem::size_of_val(&state) as u32);
+            let _ = CloseHandle(h);
+        }
+    }
+}
+
+/// Let this thread go ahead of ordinary work (it does very little): the island has to notice
+/// the cursor at once even while the PC is busy, e.g. right after signing in.
+pub fn prefer_this_thread() {
+    use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
+    }
+}
+
 /// A popup menu only closes on outside clicks if its owner window is in the foreground.
 pub fn bring_to_foreground(win: &tauri::WebviewWindow) {
     let Ok(h) = win.hwnd() else { return };

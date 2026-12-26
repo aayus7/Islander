@@ -1,4 +1,5 @@
 import { whenIdle } from "../lib/blur";
+import { afterCleanUp, timeOpening, wakeUp } from "../lib/smooth";
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, useTransform, type MotionValue } from "motion/react";
 import { getSvgPath } from "figma-squircle";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -388,14 +389,15 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
       // Then swipe through every tab, there and back, the way you would by hand: each
       // switch runs the real morph between sizes and the real panel entrance once. This is
       // what made everything smooth after a manual swipe-through; now it happens unseen.
-      const tabs = tabsRef.current.filter((t) => t !== "ai");
+      // Search or Ask included: with nothing playing it's the page the first hover opens on.
+      const tabs = tabsRef.current;
       const start = tabRef.current;
       ghostStart.current = start;
       for (const t of tabs) {
         if (dead || !ghostRef.current) return;
         setDir(1);
         setTab(t);
-        await frames(10);
+        await frames(t === "ai" ? 30 : 10); // its glass needs a few captured frames
       }
       if (dead || !ghostRef.current) return;
       // The cover card too, in the real island at its real size (the island grows around
@@ -502,6 +504,49 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Warm again, unseen, one page per quiet moment, stopping the moment you open the island:
+  //  · all pages shortly after the PC has started (the first time ran while everything else
+  //    was starting too), and after a long time hidden behind a fullscreen app;
+  //  · just the page it would open on after the browser has cleaned up its memory. That
+  //    clean-up throws away what earlier openings had tuned, so the next one ran slow again,
+  //    and it happens precisely while the island sits unused.
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
+  const rewarming = useRef(false);
+  useEffect(() => {
+    let dead = false;
+    const busy = () => dead || expandedRef.current || aiStickyRef.current || ghostRef.current || pickupRef.current || document.hidden;
+    const rewarm = async (all: boolean) => {
+      if (rewarming.current || busy()) return;
+      rewarming.current = true;
+      const has = (t: Tab) => tabsRef.current.includes(t);
+      const first = sessionRef.current?.playing && has("media") ? "media" : has("ai") ? "ai" : "media";
+      const pages: (WarmTab | "dock" | "cover" | "ai")[] = all
+        ? ["media", "ai", "dock", ...tabsRef.current.filter((t): t is WarmTab => t !== "media" && t !== "ai")]
+        : [first, "dock"];
+      for (const t of pages) {
+        await idle();
+        if (busy()) break;
+        setWarmTab(t);
+        await frames(HEAVY.has(t) ? 6 : 3);
+      }
+      if (!dead) setWarmTab(null);
+      rewarming.current = false;
+    };
+    const offs = [
+      on("island://near", wakeUp),
+      on("island://rewarm", () => void rewarm(true)),
+      afterCleanUp(() => void rewarm(false)),
+    ];
+    return () => {
+      dead = true;
+      offs.forEach((f) => f());
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (expanded && !ghostRef.current) return timeOpening(() => tabRef.current);
+  }, [expanded]);
+
   /* ---- tabs (scroll to switch) ---- */
   const [tab, setTab] = useState<Tab>("media");
   // Volume changes made while the island is open (the Controls slider, or keys
@@ -588,8 +633,6 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     }
     flickTab(e);
   };
-  // Opening the island: Media if something is playing, otherwise straight to AI.
-  const wasExpanded = useRef(false);
   const tabLock = useRef(0);
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -597,27 +640,6 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
   tabsRef.current = TABS;
   const tabRef = useRef(tab);
   tabRef.current = tab;
-  useEffect(() => {
-    if (expanded && !wasExpanded.current && !aiSticky && Date.now() - tabLock.current > 600) {
-      // Open on what the collapsed island was showing: music stays music even while a
-      // download runs in the side bubble (the bubble opens Downloads).
-      const pick: Tab = primary === "media" && TABS.includes("media")
-        ? "media"
-        : primary === "clock" && TABS.includes("clock")
-          ? "clock"
-        : TABS.includes("downloads")
-        ? "downloads"
-        : session?.playing && TABS.includes("media")
-          ? "media"
-          : timerLive && TABS.includes("clock")
-            ? "clock"
-            : TABS.includes("ai")
-              ? "ai"
-              : TABS[0];
-      setTab(pick);
-    }
-    wasExpanded.current = expanded;
-  }, [expanded, aiSticky, session?.playing]); // eslint-disable-line react-hooks/exhaustive-deps
   // A disabled tab can't stay selected.
   useEffect(() => {
     if (!TABS.includes(tab)) setTab(TABS[0]);
@@ -676,6 +698,29 @@ export function Island({ session, sessions, onCommand, onSelect }: Props) {
     if (!expanded) setRecCard(false);
   }, [expanded]);
   const primary: "rec" | "media" | "clock" | "download" | null = recOn && !recBubble ? "rec" : session?.playing ? "media" : timerLive ? "clock" : downloading ? "download" : null;
+  // Opening the island: Media if something is playing, otherwise straight to AI. It opens on
+  // what the collapsed island was showing: music stays music even while a download runs in
+  // the side bubble (the bubble opens Downloads).
+  // Decided while rendering, before anything is drawn. As an effect it came one render late:
+  // the page left over from last time (on the first opening after starting the PC: Music) was
+  // built in full and thrown away again in the middle of the opening animation.
+  // (A ref, not state: state would render the whole island twice on every opening.)
+  const wasExpanded = useRef(false);
+  if (wasExpanded.current !== expanded) {
+    wasExpanded.current = expanded;
+    if (expanded && !aiSticky && Date.now() - tabLock.current > 600) {
+      const has = (t: Tab) => TABS.includes(t);
+      const pick: Tab =
+        primary === "media" && has("media") ? "media"
+        : primary === "clock" && has("clock") ? "clock"
+        : has("downloads") ? "downloads"
+        : session?.playing && has("media") ? "media"
+        : timerLive && has("clock") ? "clock"
+        : has("ai") ? "ai"
+        : TABS[0];
+      if (pick !== tab) setTab(pick);
+    }
+  }
   const mode: Mode =
     banner?.id === "island-hidden"
       ? "banner"

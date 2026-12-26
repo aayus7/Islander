@@ -34,6 +34,9 @@ png = "0.18"
 windows-core = "0.61" # needed by the #[interface] macro (IPolicyConfig)
 windows-collections = "0.2" # IIterable for WinRT device queries
 realfft = "3.5"
+# The page's memory target while it's hidden (the versions Tauri itself uses)
+webview2-com = "0.39"
+webview2-core = { package = "windows-core", version = "0.62" }
 windows-future = "0.2" # async WinRT types (IAsyncOperation) the windows crate returns
 windows = { version = "0.61", features = [
   "ApplicationModel",

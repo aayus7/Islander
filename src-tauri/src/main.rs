@@ -143,18 +143,44 @@ pub(crate) static ISLAND_SHOWN: AtomicBool = AtomicBool::new(true);
 /// Hide or show the island window, and tell its page too: a hidden page stops drawing
 /// (animations, the waveform) instead of rendering frames nobody can see. Its timers and
 /// events keep running, so nothing falls out of sync while it's away.
+///
+/// Hidden for a minute (a game, a film), the page also gives back the memory it can spare; on
+/// return it gets it back and warms up again, unseen.
 fn park(win: &WebviewWindow, show: bool) {
     ISLAND_SHOWN.store(show, Ordering::Relaxed);
+    let turn = PARKED.fetch_add(1, Ordering::SeqCst) + 1;
     if show {
         #[cfg(windows)]
         win::set_page_visible(win, true);
         let _ = win.show();
+        if SLIMMED.swap(false, Ordering::SeqCst) {
+            #[cfg(windows)]
+            win::set_page_memory_low(win, false);
+            let app = win.app_handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                let _ = app.emit("island://rewarm", ());
+            });
+        }
     } else {
         let _ = win.hide();
         #[cfg(windows)]
         win::set_page_visible(win, false);
+        let win = win.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(60));
+            if PARKED.load(Ordering::SeqCst) == turn {
+                SLIMMED.store(true, Ordering::SeqCst);
+                #[cfg(windows)]
+                win::set_page_memory_low(&win, true);
+            }
+        });
     }
 }
+/// Counts hides and shows, so a late "still hidden?" check knows if anything happened since.
+static PARKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The hidden page has been asked to give memory back.
+static SLIMMED: AtomicBool = AtomicBool::new(false);
 /// The island is hidden for a fullscreen app, but the volume just changed: show it (without
 /// taking focus) until this moment, in ms since the Unix epoch, so the volume pill appears
 /// over the game or video like Windows' own volume pop-up would.
@@ -263,6 +289,30 @@ pub(crate) fn log_line(msg: String) {
             let _ = writeln!(f, "{t} {msg}");
         }
     }
+}
+
+/// How smooth an opening was (frame times), one line each in perf.log next to the settings.
+/// It stays on this PC. Kept short: past 200 KB it starts over.
+#[tauri::command]
+fn perf_note(app: AppHandle, msg: String) {
+    use std::io::Write;
+    let Ok(dir) = app.path().app_config_dir() else { return };
+    let path = dir.join("perf.log");
+    if std::fs::metadata(&path).map(|m| m.len() > 200_000).unwrap_or(false) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let msg: String = msg.chars().filter(|c| !c.is_control()).take(300).collect();
+    let kind = if cfg!(debug_assertions) { "dev" } else { "app" };
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} v{} {kind}, PC up {} min: {msg}", now_ms(), env!("CARGO_PKG_VERSION"), uptime_secs() / 60);
+    }
+}
+
+fn uptime_secs() -> u64 {
+    #[cfg(windows)]
+    return unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } / 1000;
+    #[cfg(not(windows))]
+    u64::MAX
 }
 
 #[tauri::command]
@@ -480,6 +530,7 @@ fn main() {
             set_hidden,
             list_monitors,
             stats_watch,
+            perf_note,
             system::sys_state,
             system::sys_mute_toggle,
             system::sys_theme_toggle,
@@ -544,6 +595,8 @@ fn main() {
             app.manage(state.clone());
 
             let win = app.get_webview_window("island").expect("island window missing");
+            #[cfg(windows)]
+            win::prefer_this_thread();
             // Alt+F4 while the island has focus would close Islander itself. It's passed on to
             // the window underneath (or opens Windows' Shut Down dialog on the desktop) instead.
             // Quitting from the tray doesn't go through here.
@@ -599,6 +652,19 @@ fn main() {
                 open_setup_window(app.handle())?;
             }
             spawn_hit_tester(app.handle().clone(), state.clone());
+            #[cfg(windows)]
+            win::spawn_full_speed();
+            // Started together with Windows: warm up again once the rush of other apps starting
+            // is over (the first time ran in the middle of it).
+            if uptime_secs() < 300 {
+                let h = app.handle().clone();
+                std::thread::spawn(move || {
+                    for wait in [40, 80] {
+                        std::thread::sleep(Duration::from_secs(wait));
+                        let _ = h.emit("island://rewarm", ());
+                    }
+                });
+            }
             #[cfg(windows)]
             spawn_bg_probe(app.handle().clone(), state.clone());
             media::spawn(app.handle().clone());
@@ -1408,6 +1474,8 @@ fn window_geometry(win: &WebviewWindow) -> Option<Geometry> {
 /// (the webview can't see the mouse while click-through) and "follow mouse".
 fn spawn_hit_tester(app: AppHandle, state: St) {
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        win::prefer_this_thread();
         let mut interactive = false;
         let mut hovering = false;
         let mut tick: u32 = 0;
@@ -1423,6 +1491,8 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
         // the island (hover has to feel instant); when it's far away, ~25 times a second is
         // plenty to notice it coming and saves waking the CPU for nothing.
         let mut nap = 16u64;
+        let mut near = false;
+        let mut woken = Instant::now();
         let mut last_fs_check = Instant::now();
         let mut last_follow = Instant::now();
         let mut scale = 1.0f64;
@@ -1582,7 +1652,21 @@ fn spawn_hit_tester(app: AppHandle, state: St) {
                 let i = h.island;
                 let dx = if lx < i.x { i.x - lx } else if lx > i.x + i.w { lx - (i.x + i.w) } else { 0.0 };
                 let dy = if ly < i.y { i.y - ly } else if ly > i.y + i.h { ly - (i.y + i.h) } else { 0.0 };
-                let far = i.w > 0.0 && dx.max(dy) > 160.0 && h.bubble.is_none() && h.bubble2.is_none();
+                let away = i.w > 0.0 && dx.max(dy) > 160.0;
+                let far = away && h.bubble.is_none() && h.bubble2.is_none();
+                // On its way to the island after a while elsewhere: have the page ready to
+                // draw by the time it gets there.
+                if away {
+                    if !hovering {
+                        near = false;
+                    }
+                } else if !near {
+                    near = true;
+                    if woken.elapsed() > Duration::from_secs(4) {
+                        let _ = app.emit("island://near", ());
+                    }
+                    woken = Instant::now();
+                }
                 if far && !hovering && !interactive && !held && !MOVING.load(Ordering::Relaxed) {
                     nap = 40;
                 }
@@ -1789,8 +1873,11 @@ fn open_settings_window(app: &AppHandle) -> tauri::Result<()> {
 /// WebView2 switches shared by every window (they must match, or WebView2 refuses to
 /// create the second window). The first part is Tauri's default; then GPU rasterisation
 /// and zero-copy uploads for smooth animation, and no throttling when Windows thinks
-/// the always-on-top island is covered.
-pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --enable-gpu-rasterization --enable-zero-copy --disable-background-timer-throttling --disable-renderer-backgrounding";
+/// the always-on-top island is covered. `--no-flush-bytecode`: the browser drops compiled code
+/// that hasn't run for a while, so the first opening after a quiet spell had to compile the
+/// island's own code again in the middle of the animation. It's ours and small: keep it, and
+/// the object shapes it was tuned for (`--retain-maps-for-n-gc`).
+pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion --enable-gpu-rasterization --enable-zero-copy --disable-background-timer-throttling --disable-renderer-backgrounding --js-flags=--no-flush-bytecode,--retain-maps-for-n-gc=1000";
 
 /// Windows build number (22000+ is Windows 11).
 fn windows_build() -> u32 {

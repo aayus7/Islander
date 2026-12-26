@@ -1,6 +1,6 @@
-import { motion, useAnimationControls, useMotionValue, useSpring, useTransform } from "motion/react";
+import { motion, useAnimationControls } from "motion/react";
 import { blurred, makeBlurred } from "../lib/blur";
-import { levels, startAudio } from "../lib/audio";
+import { levels, paintLevels, startAudio } from "../lib/audio";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 /* ---------- Artwork ---------- */
@@ -102,10 +102,41 @@ export function Waveform({
   const bw = snap(barWidth);
   const pitch = bw + snap(gap);
   const width = pitch * (bars - 1) + bw;
+  // Written straight onto the bars once per frame. Heights come from the audio analysis, which
+  // does all the smoothing; the few milliseconds of glide here are only for play and pause.
+  // (Each bar used to restart a spring animation on every update: hundreds of objects a
+  // second for as long as music played.)
+  const rects = useRef<(SVGRectElement | null)[]>([]);
+  const shown = useRef<number[]>([]);
+  useLayoutEffect(() => {
+    let age = 0;
+    const paint = (dt: number) => {
+      age += dt;
+      // Right on the sound while playing; gliding only as it pauses or starts again.
+      const k = playing && age > 80 ? 1 : 1 - Math.exp(-dt / 6);
+      let moving = false;
+      order.forEach((band, i) => {
+        const goal = playing ? bw + Math.max(0, Math.min(1, levels[band])) * (height - bw) : bw; // paused → dots
+        const from = shown.current[i];
+        let v = from === undefined ? goal : from + (goal - from) * k;
+        if (Math.abs(goal - v) < 0.02) v = goal;
+        else moving = true;
+        if (v === from) return;
+        shown.current[i] = v;
+        const el = rects.current[i];
+        el?.setAttribute("height", v.toFixed(3));
+        el?.setAttribute("y", ((height - v) / 2).toFixed(3));
+      });
+      return moving;
+    };
+    paint(0);
+    return paintLevels(paint);
+  }, [playing, height, bw, order]);
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ display: "block", flexShrink: 0, overflow: "visible" }}>
       {order.map((band, i) => (
-        <Bar key={i} x={i * pitch} band={band} playing={playing} color={shades[i]} height={height} width={bw} />
+        // The colour cross-fades when you switch source (or the track's artwork changes).
+        <rect key={band} ref={(el) => void (rects.current[i] = el)} x={i * pitch} width={bw} rx={bw / 2} style={{ fill: shades[i], transition: "fill 0.6s cubic-bezier(0.4, 0, 0.2, 1)" }} />
       ))}
     </svg>
   );
@@ -159,40 +190,6 @@ export function gradientStops(color: string, n: number): string[] {
     const mix = (a: number, z: number) => Math.round(a + (z - a) * t);
     return `rgb(${mix(r, end[0])}, ${mix(g, end[1])}, ${mix(b, end[2])})`;
   });
-}
-
-function Bar({ x, band, playing, color, height, width }: { x: number; band: number; playing: boolean; color: string; height: number; width: number }) {
-  // Heights come straight from the audio analysis, which does all the smoothing: no more
-  // here, so the bars stay on the sound. (The very stiff spring is only for play/pause:
-  // it trails the sound by less than 10 ms.)
-  const target = useMotionValue(width);
-  const h = useSpring(target, { stiffness: 12000, damping: 110, mass: 0.25 });
-
-  useEffect(() => {
-    const lv = levels[band];
-    const toPx = (v: number) => width + Math.max(0, Math.min(1, v)) * (height - width);
-    if (!playing) {
-      target.set(width); // paused → dots, even if another app is making sound
-      return;
-    }
-    target.set(toPx(lv.get()));
-    return lv.on("change", (v) => target.set(toPx(v)));
-  }, [band, playing, height, width, target]);
-
-  const y = useTransform(h, (v) => (height - v) / 2);
-  // Colour cross-fades when you switch source (or the track's artwork changes).
-  return (
-    <motion.rect
-      x={x}
-      width={width}
-      rx={width / 2}
-      initial={false}
-      animate={{ fill: color }}
-      transition={{ duration: 0.6, ease: [0.4, 0, 0.2, 1] }}
-      height={h}
-      y={y}
-    />
-  );
 }
 
 /* ---------- Marquee: long titles pan like iOS ---------- */

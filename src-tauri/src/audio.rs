@@ -13,7 +13,6 @@ mod imp {
     use tauri::{AppHandle, Emitter};
 
     use crate::waveform::{fft_size, Power, Waveform, BANDS};
-    const FRAME: Duration = Duration::from_millis(16); // ~60 updates/s
 
     #[derive(Default)]
     struct Buf {
@@ -165,17 +164,12 @@ mod imp {
         let mut balance = [0.0f32; BANDS];
 
         loop {
-            // At most 120 updates a second: the island eases between them at the screen's own
-            // refresh rate (so 144/240 Hz stays smooth), and the webview is never flooded with
-            // hundreds of events a second, which could stall it. Auto (0) = 120.
-            let fps = match crate::settings::FPS.load(Ordering::Relaxed) {
-                0 => 120,
-                f => f.clamp(30, 120),
-            } as u64;
-            // Silent for a moment (bars all down): look 30 times a second instead of up to 120,
-            // which is plenty to catch sound starting again (at most ~33 ms late) and lets the
-            // CPU sleep while nothing plays.
-            let pace = if zero_frames > 30 { Duration::from_millis(33) } else { Duration::from_micros(1_000_000 / fps).min(FRAME) };
+            // 60 updates a second: the island eases between them at the screen's own refresh rate
+            // (so 144/240 Hz stays smooth). Each one is a trip through the app's UI thread into
+            // the page; twice as many looked the same and cost twice as much.
+            // Silent for a moment (bars all down): 30 looks a second are plenty to catch sound
+            // starting again, and let the CPU sleep while nothing plays.
+            let pace = if zero_frames > 30 { Duration::from_millis(33) } else { Duration::from_micros(16_667) };
             std::thread::sleep(pace);
             if failed.load(Ordering::Relaxed) {
                 return Err("stream stopped".into());
@@ -370,10 +364,12 @@ pub mod meters {
             // the default output device); the meters themselves are read every 100 ms.
             let mut mgr: Option<(IAudioSessionManager2, Instant)> = None;
             let mut last = HashSet::new();
+            let mut quiet_since = Instant::now();
             loop {
                 // 10 looks a second: which app is making sound changes on human timescales,
-                // and the media list reacts within a tenth of a second.
-                std::thread::sleep(Duration::from_millis(100));
+                // and the media list reacts within a tenth of a second. After ten quiet seconds
+                // a quarter of a second is quick enough to notice something starting.
+                std::thread::sleep(Duration::from_millis(if quiet_since.elapsed() > Duration::from_secs(10) { 250 } else { 100 }));
                 if enumerator.is_none() {
                     enumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok() };
                 }
@@ -390,6 +386,9 @@ pub mod meters {
                     mgr = None;
                 }
                 let now = audible_set();
+                if !now.is_empty() {
+                    quiet_since = Instant::now();
+                }
                 if now != last {
                     last = now;
                     on_change();

@@ -48,6 +48,7 @@ static FORCE_EMIT: AtomicBool = AtomicBool::new(true);
 /// Ask the watcher to re-send the current state (e.g. when the UI reloads).
 pub fn request_refresh() {
     FORCE_EMIT.store(true, Ordering::Relaxed);
+    mark_dirty(); // now, not at the next once-a-second look
 }
 
 /// "Spotify.exe" → "Spotify", "Microsoft.ZuneMusic_…!App" → "Media Player", etc.
@@ -240,6 +241,8 @@ mod imp {
     const EPOCH_DIFF: i64 = 116_444_736_000_000_000;
     /// Set by Windows' change events → the loop refreshes within ~30 ms.
     static DIRTY: AtomicBool = AtomicBool::new(true);
+    /// The loop's thread, asleep until something changes.
+    static LOOP: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
     /// Even with events, re-read once a second as a safety net (some apps never fire them).
     const SAFETY_POLL: Duration = Duration::from_millis(1000);
 
@@ -250,7 +253,10 @@ mod imp {
         SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0)
     }
     pub fn mark_dirty() {
-        DIRTY.store(true, Ordering::Relaxed);
+        DIRTY.store(true, Ordering::Release);
+        if let Some(t) = LOOP.get() {
+            t.unpark();
+        }
     }
 
     /// Our own steady clock per session. Apps report position irregularly (some only
@@ -307,7 +313,13 @@ mod imp {
             let mut last: Option<MediaState> = None;
             let mut mgr: Option<Manager> = None;
             let mut last_read = Instant::now() - SAFETY_POLL;
+            let _ = LOOP.set(std::thread::current());
             loop {
+                // Asleep until something changes (or the safety net is due); then a short wait,
+                // because changes come in bunches (title, artwork, timeline).
+                if mgr.is_some() && !DIRTY.load(Ordering::Acquire) {
+                    std::thread::park_timeout(SAFETY_POLL.saturating_sub(last_read.elapsed()));
+                }
                 std::thread::sleep(Duration::from_millis(30));
                 if mgr.is_none() {
                     mgr = Manager::RequestAsync().and_then(|op| op.get()).ok();
@@ -396,7 +408,7 @@ mod imp {
         }
         w.hooked.retain(|id, _| seen.contains(id));
         w.clocks.retain(|id, _| seen.contains(id));
-        if w.art.len() > 64 {
+        if w.art.len() > 24 {
             w.art.clear();
             w.misses.clear();
         }

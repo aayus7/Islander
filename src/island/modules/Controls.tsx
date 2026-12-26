@@ -9,6 +9,7 @@
 // Tiles: the icon toggles the radio, the rest opens its page (iOS Settings-style
 // grouped lists). Everything is event-driven from Windows, so it changes the
 // instant Windows' own Quick Settings would.
+import { usePointerOver } from "../../lib/usePointerOver";
 import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "motion/react";
 import { cancelCountdown, startRecording, stopRecording, useScreenRec } from "../../lib/screenrec";
 import { RecordGlyph } from "./ScreenRec";
@@ -438,7 +439,7 @@ function VSlider({ value, onChange, onCommit, icon, disabled, title }: { value: 
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; v: number; h: number; w: number; up: number; down: number } | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [hover, setHover] = useState(false);
+  const hover = usePointerOver(ref);
   // Jelly physics: `st` = how far it's stretched past an end (0..1, goes a little
   // negative while it wobbles back), `lean` = sideways pull, `press` = squeeze.
   const originY = useMotionValue(1); // stretch away from this end
@@ -471,8 +472,6 @@ function VSlider({ value, onChange, onCommit, icon, disabled, title }: { value: 
       title={title}
       style={{ scaleY, scaleX, skewX, x: lean, originY, originX: 0.5 }}
       onClick={stop}
-      onHoverStart={() => setHover(true)}
-      onHoverEnd={() => setHover(false)}
       data-no-lift="" onPointerDown={(e) => {
         stop(e);
         if (disabled || e.button !== 0) return;

@@ -1,20 +1,30 @@
-Islander 0.9.7
+Islander 0.9.8
 
-Search and Ask: new glass
-- The glass behind Search and Ask has been rewritten. Its blur is smooth now, without the streaks and ghost copies you could see over busy wallpapers.
-- Like iOS, the panel stays dark behind the text, and the glass shows along the bottom, where the edge bends what's behind it and catches the light.
-- The glass eases in as the panel opens instead of appearing all at once.
+Moving the island
+- Dragging follows the mouse closely now instead of trailing behind it.
+- It no longer flashes up somewhere else for a moment when you let go: it glides straight into place.
+- It stays exactly where you hold it, instead of hopping up when it lifts.
+- After a drop it opens again as soon as you move the mouse on it.
+- The glowing drop spots along the screen edges are back.
 
-Notch on dark screens
-- The notch no longer disappears against a black or very dark background: a thin grey outline appears around it then, and goes away again on lighter backgrounds.
+Two things at once, on both sides
+- With two activities running next to your music (a recording and a timer, for example), one bubble sits on each side of the island. In corners and on the side edges they line up where there's room.
+- A timer now shows beside a recording even when no music plays.
 
-Docked on the side or bottom
-- Hover now opens the island only when you're on it (or push into the screen edge beside it). On the right, left or bottom edge it used to open from far above it.
-- The island's outline is complete again on the left and right edges (its top was missing).
+Brightness
+- Changing the brightness of a built-in screen shows in the island, like volume does.
 
-Lighter in the background
-- Following the mouse no longer goes through the app's interface thread up to 60 times a second; it asks Windows directly.
-- The waveform and the Search/Ask glass sleep while there's nothing for them to do, instead of waking up 50–120 times a second.
+Waveform
+- Rebuilt to react like the iPhone's: every bar follows its own part of the sound, from bass to treble.
+- It listens to your apps directly, so sound effects from your audio driver no longer flatten it.
 
-Screenshots
-- Screenshots taken with Islander's screenshot button no longer include the island.
+Smoother
+- The island moves the same way on every edge of the screen as it does at the top.
+- The first opening after starting your PC is prepared better, and the island gets ready as your mouse approaches.
+- Windows no longer slows the island down while you work in another app.
+- Lighter while music plays, and it gives memory back while hidden behind a fullscreen app.
+
+Fixes
+- Discord messages with a photo or file keep the sender's picture, and say "Sent a photo" instead of a file name.
+- Media buttons and the Controls sliders no longer stay lit after the mouse has left.
+- No more popup over the artwork in the large cover card.
